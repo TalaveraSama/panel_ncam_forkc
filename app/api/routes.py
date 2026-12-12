@@ -9,8 +9,10 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
 
+from ..domain.reseller import ResellerInput, ResellerStore
 from ..ports.ncam_backend import BackendError, NcamBackend
 from ..services.aggregator import ServerAggregator
+from ..services.reseller_service import ResellerService
 
 router = APIRouter()
 
@@ -130,3 +132,61 @@ async def log(request: Request, server: str | None = None, lastid: int = 0):
     b = _backend(request, server)
     lines = await _run(lambda: b.log(lastid))
     return {"lines": [ln.model_dump() for ln in lines]}
+
+
+# ------------------------------------------------------- resellers ---
+
+
+def _store(request: Request) -> ResellerStore:
+    return request.app.state.resellers
+
+
+def _reseller_service(request: Request, server: str | None) -> ResellerService:
+    b = _backend(request, server)
+    cfg = getattr(request.app.state, "cfg", None)
+    presentation = None
+    if cfg is not None:
+        for srv in cfg.servers:
+            if srv.id == b.id:
+                presentation = srv.presentation
+                break
+    return ResellerService(
+        b, request.app.state.cache, _store(request), presentation
+    )
+
+
+@router.get("/resellers")
+async def resellers_list(request: Request, server: str | None = None):
+    """Lista de resellers con líneas en vivo, stats CW y tarjeta de conexión."""
+    svc = _reseller_service(request, server)
+    return await _run(svc.list_enriched)
+
+
+@router.post("/resellers", status_code=201)
+async def reseller_create(request: Request, body: ResellerInput):
+    return _store(request).create(body).model_dump()
+
+
+@router.put("/resellers/{reseller_id}")
+async def reseller_update(request: Request, reseller_id: str, body: ResellerInput):
+    updated = _store(request).update(reseller_id, body)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"reseller no encontrado: {reseller_id}")
+    return updated.model_dump()
+
+
+@router.delete("/resellers/{reseller_id}", status_code=204)
+async def reseller_delete(request: Request, reseller_id: str):
+    if not _store(request).delete(reseller_id):
+        raise HTTPException(status_code=404, detail=f"reseller no encontrado: {reseller_id}")
+    return None
+
+
+@router.get("/resellers/{reseller_id}/card")
+async def reseller_card(request: Request, reseller_id: str, server: str | None = None):
+    """Tarjeta de conexión presentable de un reseller (fresca)."""
+    svc = _reseller_service(request, server)
+    card = await _run(lambda: svc.card_for(reseller_id))
+    if card is None:
+        raise HTTPException(status_code=404, detail=f"reseller no encontrado: {reseller_id}")
+    return card

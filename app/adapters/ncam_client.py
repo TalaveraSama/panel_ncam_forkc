@@ -26,7 +26,11 @@ from typing import Any
 import httpx
 
 from ..config import ServerConfig
-from ..domain.configparse import parse_port_table, parse_reader_blocks
+from ..domain.configparse import (
+    parse_port_table,
+    parse_reader_blocks,
+    parse_user_blocks,
+)
 from ..domain.models import (
     EcmRow,
     Entitlement,
@@ -380,6 +384,13 @@ class NcamClientBackend:
         except BackendError:
             return []
         return parse_reader_blocks(text)
+
+    async def user_accounts(self) -> list[dict]:
+        try:
+            text = await self._file_text("ncam.user")
+        except BackendError:
+            return []
+        return parse_user_blocks(text)
 
     async def aclose(self) -> None:
         await self._client.aclose()

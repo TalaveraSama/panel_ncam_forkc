@@ -18,6 +18,7 @@ from .api.routes import router
 from .config import PanelConfig, load_config
 from .adapters.mock_backend import MockBackend
 from .adapters.ncam_client import NcamClientBackend
+from .domain.reseller import ResellerStore
 from .ports.ncam_backend import NcamBackend
 from .services.cache import TTLCache
 
@@ -67,6 +68,7 @@ def create_app(cfg: PanelConfig | None = None) -> FastAPI:
     app.state.cfg = cfg
     app.state.registry = build_registry(cfg)
     app.state.cache = TTLCache()
+    app.state.resellers = ResellerStore()
 
     # Rutas de API primero (ganan en orden de registro)...
     app.include_router(router, prefix="/api/v1")

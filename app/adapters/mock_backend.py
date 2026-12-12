@@ -34,6 +34,7 @@ class MockBackend:
     id = "demo"
     name = "NCam Demo (multi-CAID)"
     demo = True
+    base_url = "http://demo.local:8888"
 
     def __init__(self) -> None:
         self._log: list[LogLine] = [
@@ -316,6 +317,14 @@ class MockBackend:
                          protocol="viaccess", device="/dev/ttyUSB1", group="2", enabled=True),
             ReaderConfig(label="newcamd_remote", caids=[0x1810],
                          protocol="newcamd", device="127.0.0.1:15000", group="3", enabled=True),
+        ]
+
+    async def user_accounts(self) -> list[dict]:
+        return [
+            {"username": "demo1", "password": "demo1", "group": "1", "disabled": False},
+            {"username": "demo2", "password": "demo2", "group": "1", "disabled": False},
+            {"username": "demo3", "password": "demo3", "group": "1", "disabled": False},
+            {"username": "guest", "password": "guest", "group": "2", "disabled": True},
         ]
 
     async def aclose(self) -> None:

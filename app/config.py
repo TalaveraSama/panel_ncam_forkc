@@ -10,6 +10,23 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parent.parent
 
 
+class PresentationConfig(BaseModel):
+    """Datos de presentación de la conexión para las tarjetas de reseller.
+
+    Por servidor NCam (panel.json -> servers[].presentation):
+    - public_host: host/IP pública que verá el reseller (si está vacío,
+      se usa el host de base_url).
+    - brand: nombre comercial que encabeza la tarjeta.
+    - note: nota al pie (soporte, pagos, etc.).
+    - default_protocol: protocolo por defecto de las líneas.
+    """
+
+    public_host: str = ""
+    brand: str = ""
+    note: str = ""
+    default_protocol: str = "newcamd"
+
+
 class ServerConfig(BaseModel):
     """Un servidor NCam al que se conecta el panel."""
 
@@ -18,6 +35,7 @@ class ServerConfig(BaseModel):
     base_url: str
     username: str = ""
     password: str = ""
+    presentation: PresentationConfig = PresentationConfig()
 
 
 class PanelConfig(BaseModel):

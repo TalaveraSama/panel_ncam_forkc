@@ -1,0 +1,52 @@
+{
+  "resellers": [
+    {
+      "id": "rdemo1",
+      "name": "Distribuidor Norte",
+      "usernames": [
+        "demo1"
+      ],
+      "password": "norte2026",
+      "protocol": "newcamd",
+      "port": 15000,
+      "caids": [],
+      "status": "activo",
+      "quota_lines": 20,
+      "note": "Pago mensual · soporte por WhatsApp +505 0000-0000",
+      "created": "2026-12-12"
+    },
+    {
+      "id": "rdemo2",
+      "name": "Socio Sur",
+      "usernames": [
+        "demo2"
+      ],
+      "password": "",
+      "protocol": "cccam",
+      "port": null,
+      "caids": [
+        1280,
+        6160
+      ],
+      "status": "activo",
+      "quota_lines": 5,
+      "note": "Línea compartida · 2 dispositivos",
+      "created": "2026-12-12"
+    },
+    {
+      "id": "rdemo3",
+      "name": "Prueba suspendida",
+      "usernames": [
+        "guest"
+      ],
+      "password": "guest",
+      "protocol": "newcamd",
+      "port": null,
+      "caids": [],
+      "status": "suspendido",
+      "quota_lines": null,
+      "note": "",
+      "created": "2026-12-12"
+    }
+  ]
+}

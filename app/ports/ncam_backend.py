@@ -59,5 +59,9 @@ class NcamBackend(Protocol):
         """Bloques [reader] de ncam.server."""
         ...
 
+    async def user_accounts(self) -> list[dict]:
+        """Bloques [user] de ncam.user: {username, password, group, disabled}."""
+        ...
+
     async def aclose(self) -> None:
         ...

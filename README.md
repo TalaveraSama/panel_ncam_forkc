@@ -20,6 +20,7 @@ python run.py          # panel en http://localhost:8080  (API + UI, un solo puer
 | **Puertos** | Tabla real de `ncam.conf` parseda: qué CAID(s) sirve cada puerto, con badge **MULTI-CAID** cuando un mismo puerto newcamd sirve varios CAIDs |
 | **Lectores** | Estado, protocolo, CAIDs (config ∪ stats ∪ filas ECM), ECM ok/nok/timeout, peso LB; fila expandible con detalle ECM por canal y contadores EMM |
 | **Usuarios** | Estado, protocolo, origen y contadores CW (ok/nok/caché/timeout) |
+| **Resellers** ⭐ | Gestión de resellers (cuentas NCam agrupadas) + **tarjeta de conexión presentable**: host, puerto multi-CAID, protocolo, CAIDs, grupo y credenciales, con botones de copiar (texto listo para WhatsApp) |
 | **Registro** | Log en vivo de NCam (poll incremental por `lastid`), filtro, pausa, colores por severidad |
 | **Servidores** | Salud de todas las instancias configuradas + servidor demo de respaldo; conmutación en un clic |
 
@@ -48,7 +49,8 @@ panel_ncam_forkc/
 │   ├── domain/             # ← núcleo puro, sin I/O, testeable sin red
 │   │   ├── caid.py         #    diccionario CAID→nombre (extraído del código NCam)
 │   │   ├── models.py       #    modelos pydantic tolerantes
-│   │   └── configparse.py  #    parsers de ncam.conf (puertos) y ncam.server
+│   │   ├── configparse.py  #    parsers de ncam.conf (puertos), ncam.server, ncam.user
+│   │   └── reseller.py     #    modelo + almacén JSON de resellers (resellers.json)
 │   ├── ports/
 │   │   └── ncam_backend.py # Protocol NcamBackend + BackendError (la interfaz)
 │   ├── adapters/           # ← implementaciones del puerto
@@ -57,7 +59,8 @@ panel_ncam_forkc/
 │   │   └── mock_backend.py #    backend demo multi-CAID
 │   ├── services/
 │   │   ├── cache.py        #    caché TTL con lock por clave
-│   │   └── aggregator.py   #    ⭐ índice multi-CAID (canales+lectores+ECM+puertos)
+│   │   ├── aggregator.py   #    ⭐ índice multi-CAID (canales+lectores+ECM+puertos)
+│   │   └── reseller_service.py  # enriquecimiento + tarjeta de conexión
 │   └── api/
 │       └── routes.py       #    endpoints REST /api/v1/*
 ├── static/                 # SPA: index.html + styles.css + app.js (sin build)
@@ -131,6 +134,9 @@ compartido).
 | `GET /users?server=` | Usuarios con contadores CW |
 | `GET /entitlements?server=&label=` | Entitlements de un lector |
 | `GET /log?server=&lastid=` | Líneas de log nuevas desde `lastid` (incremental) |
+| `GET /resellers?server=` | Resellers con líneas en vivo, stats CW y **tarjeta de conexión** |
+| `POST /resellers` · `PUT/DELETE /resellers/{id}` | CRUD de resellers (almacén `resellers.json`) |
+| `GET /resellers/{id}/card?server=` | Solo la tarjeta de conexión presentable |
 
 Todos aceptan `?server=<id>`; por defecto el primero de `panel.json`. Errores de NCam →
 HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`.
@@ -139,7 +145,7 @@ HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`
 
 ## 5. Configuración
 
-`panel.json`:
+`panel.json` (con datos de **presentación** por servidor para las tarjetas de reseller):
 
 ```json
 {
@@ -148,13 +154,43 @@ HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`
   "demo": false,
   "servers": [
     { "id": "local", "name": "NCam local", "base_url": "http://127.0.0.1:8888",
-      "username": "admin", "password": "admin" }
+      "username": "admin", "password": "admin",
+      "presentation": {
+        "public_host": "lineas.ejemplo.net",
+        "brand": "MiTV Líneas",
+        "note": "Activación inmediata · soporte 24/7 por WhatsApp",
+        "default_protocol": "newcamd"
+      } }
   ]
 }
 ```
 
+`presentation` alimenta las tarjetas de conexión de los resellers: `public_host`
+(host/IP pública; si se omite, el host de `base_url`), `brand` (encabezado),
+`note` (pie) y `default_protocol`.
+
+`resellers.json` (almacén propio del panel, override con `PANEL_RESELLERS`):
+
+```json
+{
+  "resellers": [
+    { "id": "rdemo1", "name": "Distribuidor Norte", "usernames": ["demo1"],
+      "password": "norte2026", "protocol": "newcamd", "port": 15000,
+      "caids": [], "status": "activo", "quota_lines": 20,
+      "note": "Pago mensual", "created": "2026-12-12" }
+  ]
+}
+```
+
+- `usernames`: cuentas NCam (`[user]` de `ncam.user`) que agrupa el reseller.
+- `caids`: restringen las CAIDs de su tarjeta (vacío = todas las servidas).
+- `port`: puerto asignado (vacío = primero del protocolo en `ncam.conf`).
+- `quota_lines`: cuota de líneas simultáneas (vacío = sin límite).
+- El enriquecimiento en vivo une `userstats` con las cuentas del reseller por
+  `usermd5 = id_ + md5(username)` (NCam no publica el nombre en ese endpoint).
+
 Variables de entorno: `PANEL_CONFIG` (ruta del json), `PANEL_PORT`, `PANEL_DEMO=1`
-(solo backend demo).
+(solo backend demo), `PANEL_RESELLERS` (ruta del almacén de resellers).
 
 ---
 

@@ -102,6 +102,48 @@ function withFocus(id, fn) {
   }
 }
 
+/** Envía POST/PUT/DELETE con JSON (CRUD de resellers). */
+async function apiSend(method, path, body) {
+  const q = currentServer ? `?server=${encodeURIComponent(currentServer)}` : "";
+  const res = await fetch(`/api/v1${path}${q}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok && res.status !== 204) {
+    let msg = `error HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data.detail) {
+        msg = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch (_) { /* cuerpo no JSON */ }
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+/** Copia al portapapeles con feedback en el botón. */
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (_) { /* noop */ }
+    ta.remove();
+  }
+  if (btn) {
+    const old = btn.textContent;
+    btn.textContent = "✓ Copiado";
+    setTimeout(() => { btn.textContent = old; }, 1300);
+  }
+}
+
 /* --------------------------------------------------- estado */
 
 let currentServer = localStorage.getItem("ncam.server") || "";
@@ -167,6 +209,12 @@ const views = {
     interval: 8000,
     load: () => api("/users"),
     render: renderUsers,
+  },
+  resellers: {
+    title: "Resellers",
+    interval: 8000,
+    load: () => api("/resellers"),
+    render: renderResellers,
   },
   log: {
     title: "Registro",
@@ -528,6 +576,325 @@ function renderUsers(data) {
     `<span class="hint">${users.length} cuenta(s)</span>`,
     "tight"
   );
+}
+
+/* ---------------------------------------------- resellers -- */
+
+/** Reseller -> cuerpo ResellerInput (para PUT de toggle/edición). */
+function inputFromReseller(r, extra = {}) {
+  return {
+    name: r.name,
+    usernames: r.usernames || [],
+    password: r.password || "",
+    protocol: r.protocol || "newcamd",
+    port: r.port ?? null,
+    caids: r.caids || [],
+    status: r.status || "activo",
+    quota_lines: r.quota_lines ?? null,
+    note: r.note || "",
+    ...extra,
+  };
+}
+
+function renderResellers(data) {
+  const list = data.resellers || [];
+  const sum = data.summary || { total: list.length, active: 0, lines_now: 0 };
+
+  const cards = list.map((r) => {
+    const c = r.card || {};
+    const live = r.live || {};
+    const lines = live.lines || [];
+    const cw = live.cw;
+    const quota = r.quota_lines;
+    const used = live.lines_now || 0;
+    const pctQuota = quota ? Math.min(100, Math.round((used / quota) * 100)) : 0;
+
+    const lineRows = lines.length
+      ? lines.slice(0, 5).map((l) => `
+          <div class="res-line-row">
+            <span class="chip" style="padding:1px 7px">${l.caid != null ? hx(l.caid) : "—"}</span>
+            <span class="rl-ch">${esc(l.chname || (l.srvid != null ? `srvid ${hx(l.srvid)}` : "sin canal"))}</span>
+            <span class="rl-meta">${esc(l.protocol || "")}</span>
+            <span class="rl-ms">${l.ecmtime ? `${esc(l.ecmtime)}ms` : ""}</span>
+          </div>`).join("")
+      : `<div class="dim small">Sin líneas conectadas ahora</div>`;
+
+    const caidList = c.caids || [];
+    const caidChips = caidList.slice(0, 12).map((x) =>
+      `<span class="chip" title="${esc(x.name)}">${esc(x.hex)}</span>`
+    ).join("") + (caidList.length > 12
+      ? `<span class="chip plain">+${caidList.length - 12}</span>` : "");
+
+    const pwdWarn = c.pwd_matches_ncam_user === false
+      ? `<div class="conn-warn">⚠ La contraseña del panel no coincide con la de
+           <span class="mono">ncam.user</span> para <span class="mono">${esc(c.username || "—")}</span>.</div>`
+      : "";
+
+    return `
+    <article class="res-card ${r.status === "activo" ? "" : "suspended"}">
+      <header class="res-head">
+        <span class="res-name">${esc(r.name)}
+          <small>${(r.usernames || []).map(esc).join(", ") || "sin cuenta NCam"}${r.created ? ` · desde ${esc(r.created)}` : ""}</small>
+        </span>
+        ${statusPill(r.status === "activo" ? "ACTIVO" : "SUSPENDIDO")}
+        <span class="chip plain">${esc(c.protocol || r.protocol)}</span>
+      </header>
+
+      <div class="res-stats">
+        <div class="res-stat">
+          <div class="rs-label">Líneas ahora</div>
+          <div class="rs-value">${used}${quota ? ` <small>/ ${quota}</small>` : ""}</div>
+          ${quota ? `<div class="quota-bar ${pctQuota >= 100 ? "full" : ""}"><i style="width:${pctQuota}%"></i></div>` : ""}
+        </div>
+        <div class="res-stat">
+          <div class="rs-label">CW correctos</div>
+          <div class="rs-value">${cw ? nf(cw.ok) : "—"}</div>
+        </div>
+        <div class="res-stat">
+          <div class="rs-label">Caché / nok</div>
+          <div class="rs-value">${cw ? nf(cw.cache) : "—"} <small>${cw ? nf(cw.nok) : ""}</small></div>
+        </div>
+      </div>
+
+      <div class="res-lines">
+        <div class="sec-label">Líneas activas</div>
+        ${lineRows}
+        ${lines.length > 5 ? `<div class="dim small">… y ${lines.length - 5} más</div>` : ""}
+      </div>
+
+      <div class="conn-card">
+        <div class="conn-inner">
+          <div class="conn-brand">
+            <span>📡 ${esc(c.brand || "Conexión NCam")}</span>
+            <span class="cb-host">${esc(c.host || "—")}</span>
+          </div>
+          <div class="conn-rows">
+            <div class="conn-row">
+              <div class="cr-label">Puerto</div>
+              <div class="cr-value big">${c.port != null ? esc(c.port) : "—"}${c.multi ? " ⚡" : ""}</div>
+            </div>
+            <div class="conn-row">
+              <div class="cr-label">Protocolo</div>
+              <div class="cr-value">${esc(c.protocol || "—")}${c.multi ? " · multi-CAID" : ""}</div>
+            </div>
+            <div class="conn-row">
+              <div class="cr-label">Usuario</div>
+              <div class="cr-value">${esc(c.username || "—")}</div>
+            </div>
+            <div class="conn-row">
+              <div class="cr-label">Contraseña</div>
+              <div class="cr-value">${esc(c.password || "—")}</div>
+            </div>
+            <div class="conn-row wide">
+              <div class="cr-label">CAIDs servidas${c.group ? ` · grupo ${esc(c.group)}` : ""}</div>
+              <div class="conn-caids">${caidChips || '<span class="dim small">—</span>'}</div>
+            </div>
+          </div>
+          ${c.note ? `<div class="conn-note">${esc(c.note)}</div>` : ""}
+          ${pwdWarn}
+          <div class="conn-actions">
+            <button class="btn copy" data-copy="text" data-id="${esc(r.id)}">📋 Copiar texto</button>
+            <button class="btn copy" data-copy="pass" data-id="${esc(r.id)}">Copiar contraseña</button>
+            <button class="btn copy" data-copy="user" data-id="${esc(r.id)}">Copiar usuario</button>
+          </div>
+        </div>
+      </div>
+
+      <footer class="res-actions">
+        <button class="btn ghost" data-res-edit="${esc(r.id)}">✏️ Editar</button>
+        <button class="btn ghost" data-res-toggle="${esc(r.id)}">${r.status === "activo" ? "⏸ Suspender" : "▶ Activar"}</button>
+        <button class="btn danger" data-res-del="${esc(r.id)}">🗑 Eliminar</button>
+      </footer>
+    </article>`;
+  }).join("");
+
+  $("#view").innerHTML = `
+    <div class="note">Los <b>resellers</b> agrupan cuentas NCam y presentan su
+      <b>tarjeta de conexión</b> —host, puerto multi-CAID, CAIDs y credenciales— lista para
+      compartir. El host y la marca salen de
+      <span class="mono">panel.json → servers[].presentation</span> de cada servidor.</div>
+    <div class="res-tools">
+      <div class="summary-chips">
+        <span class="chip plain">${sum.total} reseller(s)</span>
+        <span class="chip green">${sum.active} activo(s)</span>
+        <span class="chip port">${sum.lines_now} línea(s) en vivo</span>
+      </div>
+      <button class="btn" id="res-new" style="margin-left:auto">＋ Nuevo reseller</button>
+    </div>
+    ${list.length
+      ? `<div class="res-grid">${cards}</div>`
+      : emptyState(
+          "▤",
+          "Sin resellers",
+          "Crea el primero para presentar su conexión.",
+          `<button class="btn" id="res-new-empty">＋ Nuevo reseller</button>`
+        )}`;
+
+  const openCreate = () => openResellerModal({ mode: "create" });
+  const newBtn = $("#res-new");
+  if (newBtn) newBtn.onclick = openCreate;
+  const newEmpty = $("#res-new-empty");
+  if (newEmpty) newEmpty.onclick = openCreate;
+
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.onclick = () => {
+      const r = list.find((x) => x.id === btn.dataset.id);
+      if (!r || !r.card) return;
+      const kind = btn.dataset.copy;
+      const text = kind === "text" ? r.card.text
+        : kind === "pass" ? r.card.password
+        : r.card.username;
+      copyText(text || "", btn);
+    };
+  });
+
+  document.querySelectorAll("[data-res-edit]").forEach((btn) => {
+    btn.onclick = () => {
+      const r = list.find((x) => x.id === btn.dataset.resEdit);
+      if (r) openResellerModal({ mode: "edit", id: r.id, data: r });
+    };
+  });
+
+  document.querySelectorAll("[data-res-toggle]").forEach((btn) => {
+    btn.onclick = async () => {
+      const r = list.find((x) => x.id === btn.dataset.resToggle);
+      if (!r) return;
+      try {
+        await apiSend("PUT", `/resellers/${r.id}`, inputFromReseller(r, {
+          status: r.status === "activo" ? "suspendido" : "activo",
+        }));
+        refresh(true);
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+
+  document.querySelectorAll("[data-res-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      const r = list.find((x) => x.id === btn.dataset.resDel);
+      if (!r) return;
+      if (!confirm(`¿Eliminar el reseller "${r.name}"?`)) return;
+      try {
+        await apiSend("DELETE", `/resellers/${r.id}`);
+        refresh(true);
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+}
+
+/** Modal de creación/edición de reseller. */
+function openResellerModal(state) {
+  const r = state.mode === "edit" ? state.data : null;
+  const title = r ? "Editar reseller" : "Nuevo reseller";
+  const protoOptions = ["newcamd", "cccam", "radegast", "gbox", "camd35"];
+
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.id = "res-modal";
+  overlay.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>${title}</h3>
+        <button class="modal-close" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="res-form">
+        <div class="modal-body">
+          <div id="res-form-error" class="form-error" style="display:none"></div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="f-name">Nombre</label>
+              <input id="f-name" required maxlength="80" value="${esc(r ? r.name : "")}" placeholder="Distribuidor Norte">
+            </div>
+            <div class="field full">
+              <label for="f-users">Cuentas NCam</label>
+              <input id="f-users" class="mono" value="${esc(r ? (r.usernames || []).join(", ") : "")}" placeholder="reseller1, reseller2">
+              <span class="hint">usernames de ncam.user que pertenecen a este reseller (separados por coma)</span>
+            </div>
+            <div class="field">
+              <label for="f-pass">Contraseña de línea</label>
+              <input id="f-pass" class="mono" value="${esc(r ? r.password : "")}" placeholder="secret123">
+              <span class="hint">vacío = usar la de ncam.user</span>
+            </div>
+            <div class="field">
+              <label for="f-proto">Protocolo</label>
+              <select id="f-proto">
+                ${protoOptions.map((p) => `<option value="${p}" ${(r ? r.protocol : "newcamd") === p ? "selected" : ""}>${p}</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-port">Puerto asignado</label>
+              <input id="f-port" type="number" min="1" max="65535" value="${r && r.port != null ? r.port : ""}" placeholder="vacío = primero del protocolo">
+            </div>
+            <div class="field">
+              <label for="f-quota">Cuota de líneas</label>
+              <input id="f-quota" type="number" min="1" value="${r && r.quota_lines != null ? r.quota_lines : ""}" placeholder="vacío = sin límite">
+            </div>
+            <div class="field full">
+              <label for="f-caids">CAIDs (opcional)</label>
+              <input id="f-caids" class="mono" value="${esc(r ? (r.caids || []).map((c) => hx(c)).join(", ") : "")}" placeholder="0500, 0604, 1810 — vacío = todas">
+              <span class="hint">hex separadas por coma; restringe las CAIDs de su tarjeta</span>
+            </div>
+            <div class="field">
+              <label for="f-status">Estado</label>
+              <select id="f-status">
+                <option value="activo" ${(r ? r.status : "activo") === "activo" ? "selected" : ""}>activo</option>
+                <option value="suspendido" ${r && r.status === "suspendido" ? "selected" : ""}>suspendido</option>
+              </select>
+            </div>
+            <div class="field full">
+              <label for="f-note">Nota para la tarjeta</label>
+              <textarea id="f-note" placeholder="Activación inmediata · soporte WhatsApp…">${esc(r ? r.note : "")}</textarea>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn ghost" id="res-cancel">Cancelar</button>
+          <button type="submit" class="btn">${r ? "Guardar cambios" : "Crear reseller"}</button>
+        </div>
+      </form>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.querySelector(".modal-close").onclick = close;
+  overlay.querySelector("#res-cancel").onclick = close;
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+
+  overlay.querySelector("#res-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = overlay.querySelector("#res-form-error");
+    errBox.style.display = "none";
+    const name = overlay.querySelector("#f-name").value.trim();
+    if (!name) {
+      errBox.textContent = "El nombre es obligatorio.";
+      errBox.style.display = "block";
+      return;
+    }
+    const body = {
+      name,
+      usernames: overlay.querySelector("#f-users").value.split(",").map((s) => s.trim()).filter(Boolean),
+      password: overlay.querySelector("#f-pass").value,
+      protocol: overlay.querySelector("#f-proto").value,
+      port: overlay.querySelector("#f-port").value ? Number(overlay.querySelector("#f-port").value) : null,
+      quota_lines: overlay.querySelector("#f-quota").value ? Number(overlay.querySelector("#f-quota").value) : null,
+      caids: overlay.querySelector("#f-caids").value.split(/[,\s]+/).filter(Boolean)
+        .map((s) => parseInt(s, 16)).filter((n) => !Number.isNaN(n)),
+      status: overlay.querySelector("#f-status").value,
+      note: overlay.querySelector("#f-note").value,
+    };
+    try {
+      if (state.mode === "edit") await apiSend("PUT", `/resellers/${state.id}`, body);
+      else await apiSend("POST", "/resellers", body);
+      close();
+      refresh(true);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.style.display = "block";
+    }
+  });
 }
 
 /* --------------------------------------------------- log */

@@ -141,3 +141,37 @@ def parse_reader_blocks(text: str) -> list[ReaderConfig]:
     if block is not None:
         out.append(_build_reader(block))
     return out
+
+
+def parse_user_blocks(text: str) -> list[dict]:
+    """Extrae los bloques [user] de un ncam.user (username/password/group).
+
+    Devuelve dicts con claves: username, password, group, disabled.
+    """
+    out: list[dict] = []
+    block: dict[str, str] | None = None
+
+    def flush() -> None:
+        if block is None:
+            return
+        out.append(
+            {
+                "username": block.get("username", "").strip(),
+                "password": block.get("password", ""),
+                "group": block.get("group", "").strip(),
+                "disabled": block.get("disabled", "0").strip().lower()
+                in ("1", "true", "yes"),
+            }
+        )
+
+    for line in _clean_lines(text):
+        if line.startswith("[") and line.endswith("]"):
+            flush()
+            block = {} if line[1:-1].strip().lower() == "user" else None
+            continue
+        if block is None or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        block[key.strip().lower()] = val.strip()
+    flush()
+    return out
