@@ -262,10 +262,17 @@ NCam debe estar corriendo con el webif activo (`[webif] httpport`, `httpuser`,
 sudo mkdir -p /opt/panel_ncam_forkc
 sudo chown $USER /opt/panel_ncam_forkc
 cd /opt/panel_ncam_forkc
-git clone https://github.com/TalaveraSama/panel_ncam_forkc.git .
+#  -b es importante: la rama con el código es arena/5cc1a495-panel-ncam-forkc
+#  (main solo contiene el README inicial). El punto final "." clona en el
+#  directorio actual, SIN crear una subcarpeta.
+git clone -b arena/5cc1a495-panel-ncam-forkc \
+  https://github.com/TalaveraSama/panel_ncam_forkc.git .
 
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+
+# debe mostrar: app/ static/ tests/ run.py panel.json requirements.txt ...
+ls
 ```
 
 ### 8.3 Configurar `panel.json`
