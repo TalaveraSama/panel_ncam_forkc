@@ -2,8 +2,8 @@
 # ============================================================================
 # install.sh — NCam + NCam Panel en una sola pasada (release v1.0.0)
 #
-# Desde la release (VPS nueva):
-#   curl -L https://github.com/TalaveraSama/panel_ncam_forkc/releases/download/v1.0.0/install.sh | sudo bash
+# Desde cualquier VPS (una línea):
+#   curl -L https://raw.githubusercontent.com/TalaveraSama/panel_ncam_forkc/v1.0.0/install.sh | sudo bash
 #
 # Desde un clon o el tarball ya extraído:
 #   sudo bash install.sh
@@ -43,7 +43,11 @@ else
   echo "   descargando $TARBALL ($TAG) → $PANEL_DIR"
   $SUDO mkdir -p "$PANEL_DIR"
   TMP_TGZ="$(mktemp /tmp/ncam-panel.XXXXXX --suffix=.tar.gz)"
-  curl -fsSL "https://github.com/$REPO/releases/download/$TAG/$TARBALL" -o "$TMP_TGZ"
+  # 1) asset de la release si existe; 2) archivador del tag (siempre disponible)
+  if ! curl -fsSL "https://github.com/$REPO/releases/download/$TAG/$TARBALL" -o "$TMP_TGZ"; then
+    echo "   (asset de release no disponible → archivador del tag $TAG)"
+    curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" -o "$TMP_TGZ"
+  fi
   $SUDO tar -xzf "$TMP_TGZ" -C "$PANEL_DIR" --strip-components=1
   rm -f "$TMP_TGZ"
   if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
