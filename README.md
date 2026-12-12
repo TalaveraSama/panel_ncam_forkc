@@ -253,6 +253,18 @@ Todo el diseño sale de leer `fairbird/NCam` (verificado contra `git6e955fc`):
 
 ## 8. Instalación en un VPS
 
+**Release completa (NCam + panel en un comando)** — desde la release
+[`v1.0.0`](https://github.com/TalaveraSama/panel_ncam_forkc/releases):
+
+```bash
+curl -L https://github.com/TalaveraSama/panel_ncam_forkc/releases/download/v1.0.0/install.sh | sudo bash
+```
+
+Instala NCam-NG (`v2.6.0`) y el panel como servicio, y verifica ambos.
+Alternativas: el tarball `ncam-panel-1.0.0.tar.gz` (+ `SHA256SUMS`) de la
+misma release, o un clon de git con los pasos de abajo.
+
+
 Guía para Ubuntu/Debian (adaptable a cualquier Linux con Python ≥ 3.10).
 El panel es solo Python — no necesita Node ni build.
 
