@@ -404,3 +404,90 @@ sudo systemctl restart ncam-panel
 - La autenticación del panel hacia NCam es HTTP Digest (challenge-response,
   no viaja la contraseña en claro), pero usa HTTPS igualmente delante.
 - `panel.json` lleva credenciales del webif: mismos permisos (`chmod 600`).
+
+### 8.10 ¿NCam no está instalado en la VPS? (compilarlo)
+
+Si al probar `curl http://127.0.0.1:8888/...` sale *Connection refused* y
+`ps aux | grep ncam` está vacío, NCam no corre en esa máquina. Dos opciones:
+
+**(A) Si tu NCam corre en OTRA máquina** — solo apunta el panel ahí:
+
+```bash
+nano /opt/panel_ncam_forkc/panel.json
+#   "base_url": "http://IP_DE_LA_MAQUINA_NCAM:8888"
+#   username/password = httpuser/httppwd de ESA máquina
+sudo systemctl restart ncam-panel
+```
+
+Y en la máquina de NCam, `ncam.conf` debe permitir la IP de tu VPS:
+
+```ini
+[webif]
+httpallowed = 0.0.0.0-255.255.255.255
+```
+
+**(B) Instalar NCam en esta VPS** (el repo no publica binarios en releases;
+se compila desde código):
+
+```bash
+sudo apt update
+sudo apt install -y build-essential libssl-dev git
+
+cd /opt
+git clone https://github.com/fairbird/NCam.git
+cd NCam
+./config.sh --restore      # config por defecto: WEBIF, EMU, NEWCAMD, CCCAM…
+make -j$(nproc)            # binario en Distribution/
+
+BIN=$(ls Distribution/ncam-* | grep -v debug | head -1)
+sudo ln -sf "$PWD/$BIN" /usr/local/bin/ncam
+```
+
+Config mínima solo con webif (el panel ya conecta aunque no haya lectores):
+
+```bash
+sudo mkdir -p /opt/ncam-config
+sudo tee /opt/ncam-config/ncam.conf > /dev/null << 'NCEOF'
+[global]
+logfile = /opt/ncam-config/ncam.log
+
+[webif]
+httpport = 8888
+httpuser = admin
+httppwd = admin
+httpallowed = 0.0.0.0-255.255.255.255
+NCEOF
+```
+
+> Si usas otras credenciales, ajusta también `username`/`password` en
+> `panel.json` (deben coincidir con `httpuser`/`httppwd`).
+
+Servicio + verificación:
+
+```bash
+sudo tee /etc/systemd/system/ncam.service > /dev/null << 'NCUNIT'
+[Unit]
+Description=NCam softcam
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ncam -c /opt/ncam-config
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+NCUNIT
+sudo systemctl daemon-reload
+sudo systemctl enable --now ncam
+
+# debe devolver JSON:
+curl --digest -u admin:admin "http://127.0.0.1:8888/ncamapi.json?part=status" | head -c 200
+
+# y el panel pasa a verde:
+sudo systemctl restart ncam-panel
+```
+
+Después ya metes tus lectores/usuarios reales en `/opt/ncam-config/`
+(`ncam.server`, `ncam.user`, `SoftCam.Key`…) y el panel los refleja solo.
