@@ -407,8 +407,25 @@ sudo systemctl restart ncam-panel
 
 ### 8.10 ¿NCam no está instalado en la VPS? (compilarlo)
 
-Si al probar `curl http://127.0.0.1:8888/...` sale *Connection refused* y
-`ps aux | grep ncam` está vacío, NCam no corre en esa máquina. Dos opciones:
+**Atajo (recomendado):** el repo incluye un instalador idempotente que hace
+todo lo de esta sección — dependencias, clone, build, config webif, servicio
+systemd y verificación:
+
+```bash
+cd /opt/panel_ncam_forkc
+git pull origin arena/5cc1a495-panel-ncam-forkc
+sudo bash scripts/install-ncam.sh
+sudo systemctl restart ncam-panel
+curl -s http://127.0.0.1:8080/api/v1/health   # servers.local.ok → true
+```
+
+Los valores por defecto (`127.0.0.1:8888`, `admin`/`admin`) coinciden con
+`panel.json`, así que no hay que tocar nada más. Variables opcionales:
+`NCAM_PORT`, `NCAM_USER`, `NCAM_PASS`, `NCAM_CFG_DIR`.
+
+Si prefieres hacerlo paso a paso, o al probar `curl http://127.0.0.1:8888/...`
+sale *Connection refused* y `ps aux | grep ncam` está vacío, NCam no corre en
+esa máquina. Dos opciones:
 
 **(A) Si tu NCam corre en OTRA máquina** — solo apunta el panel ahí:
 
