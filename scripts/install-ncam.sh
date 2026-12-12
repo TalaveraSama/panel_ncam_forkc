@@ -77,6 +77,12 @@ fi
 
 # ------------------------------------------------------------------ compilar
 step "[3/6] Compilar (config por defecto: WEBIF, EMU, NEWCAMD, CCCAM…)"
+# El binario en ejecución no puede sobrescribirse (ETXTBSY): paramos ncam
+# antes de make; el paso 5 lo vuelve a arrancar con systemd (o nohup).
+$SUDO systemctl stop ncam 2>/dev/null \
+  || $SUDO pkill -f "ncam -c $NCAM_CFG_DIR" 2>/dev/null \
+  || true
+echo "   ncam detenido para recompilar (si estaba corriendo)"
 cd "$NCAM_SRC_DIR"
 if ! ls Distribution/ncam-* >/dev/null 2>&1; then
   $SUDO ./config.sh --restore
