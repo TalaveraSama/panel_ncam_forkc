@@ -38,11 +38,25 @@ class ServerConfig(BaseModel):
     presentation: PresentationConfig = PresentationConfig()
 
 
+class AuthConfig(BaseModel):
+    """Login del panel (opcional).
+
+    Si ``admin_password`` está vacío, el panel queda ABIERTO (sin login).
+    La contraseña admite texto claro o ``sha256:<hex>``.
+    Override por entorno: PANEL_ADMIN_USER / PANEL_ADMIN_PASSWORD.
+    """
+
+    admin_user: str = "admin"
+    admin_password: str = ""
+    session_hours: int = 72
+
+
 class PanelConfig(BaseModel):
     port: int = 8080
     poll_seconds: int = 5
     # demo=true: solo el backend de demostración (sin servidores reales)
     demo: bool = False
+    auth: AuthConfig = AuthConfig()
     servers: list[ServerConfig] = Field(default_factory=list)
 
 
@@ -61,6 +75,10 @@ def load_config(path: str | None = None) -> PanelConfig:
         cfg.port = int(os.environ["PANEL_PORT"])
     if os.environ.get("PANEL_DEMO"):
         cfg.demo = os.environ["PANEL_DEMO"].strip().lower() in ("1", "true", "yes")
+    if os.environ.get("PANEL_ADMIN_USER"):
+        cfg.auth.admin_user = os.environ["PANEL_ADMIN_USER"]
+    if os.environ.get("PANEL_ADMIN_PASSWORD"):
+        cfg.auth.admin_password = os.environ["PANEL_ADMIN_PASSWORD"]
 
     # IDs únicos; "demo" está reservado para el backend de demostración.
     seen: set[str] = set()

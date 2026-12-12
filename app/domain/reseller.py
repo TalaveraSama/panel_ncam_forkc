@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import time
 import uuid
@@ -48,6 +49,9 @@ class Reseller(BaseModel):
     status: str = "activo"
     quota_lines: int | None = None   # None = sin límite
     note: str = ""
+    # Acceso al panel como usuario reseller (opcional). Vacío = sin login.
+    login_username: str = ""
+    login_password: str = ""
     created: str = ""
 
 
@@ -63,6 +67,26 @@ class ResellerInput(BaseModel):
     status: str = "activo"
     quota_lines: int | None = None
     note: str = ""
+    login_username: str = ""
+    login_password: str = ""
+
+    @field_validator("login_username")
+    @classmethod
+    def _login_username_valid(cls, v: str) -> str:
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"[A-Za-z0-9._-]{3,32}", v):
+            raise ValueError(
+                "login_username: 3-32 caracteres (letras, números, . _ -)"
+            )
+        return v
+
+    @field_validator("login_password")
+    @classmethod
+    def _login_password_valid(cls, v: str) -> str:
+        v = v or ""
+        if v and len(v) < 4:
+            raise ValueError("login_password: mínimo 4 caracteres")
+        return v
 
     @field_validator("name")
     @classmethod

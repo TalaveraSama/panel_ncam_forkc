@@ -916,3 +916,41 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
   .view { padding: 14px 14px 30px; }
   .clock { display: none; }
 }
+
+
+/* ============================================================ login === */
+
+.login-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(1000px 500px at 20% -10%, rgba(34, 211, 238, 0.10), transparent 60%),
+    radial-gradient(900px 500px at 90% 110%, rgba(167, 139, 250, 0.10), transparent 60%),
+    var(--bg);
+}
+
+.login-card {
+  width: min(370px, 92vw);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  padding: 26px;
+  box-shadow: var(--shadow);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.login-brand strong { display: block; font-size: 16px; letter-spacing: 0.2px; }
+.login-brand small { color: var(--dim); font-size: 12px; }
+.login-card .field { margin-bottom: 13px; }
+.login-card .form-error { margin-bottom: 10px; }
+.login-btn { width: 100%; margin-top: 4px; justify-content: center; }

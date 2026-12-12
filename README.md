@@ -138,6 +138,7 @@ compartido).
 | `GET /resellers?server=` | Resellers con líneas en vivo, stats CW y **tarjeta de conexión** |
 | `POST /resellers` · `PUT/DELETE /resellers/{id}` | CRUD de resellers (almacén `resellers.json`) |
 | `GET /resellers/{id}/card?server=` | Solo la tarjeta de conexión presentable |
+| `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Sesión del panel: login admin/reseller, cierre e info de rol (cookie firmada) |
 
 Todos aceptan `?server=<id>`; por defecto el primero de `panel.json`. Errores de NCam →
 HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`.
@@ -153,6 +154,7 @@ HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`
   "port": 8080,
   "poll_seconds": 5,
   "demo": false,
+  "auth": { "admin_user": "admin", "admin_password": "mi-clave", "session_hours": 72 },
   "servers": [
     { "id": "local", "name": "NCam local", "base_url": "http://127.0.0.1:8888",
       "username": "admin", "password": "admin",
@@ -183,7 +185,15 @@ HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`
 }
 ```
 
+`auth` (opcional): **sin `admin_password` el panel queda abierto**. Si lo defines,
+todo exige login: `admin_user` entra con acceso completo; un reseller entra con sus
+campos `login_username` / `login_password` (dentro de su entrada en `resellers.json`,
+vacíos = sin acceso) y **solo ve sus resellers** — el resto de la API le devuelve
+403. `admin_password` admite texto claro o `sha256:<hex>` (recomendado); la sesión
+es una cookie firmada que caduca en `session_hours`.
+
 - `usernames`: cuentas NCam (`[user]` de `ncam.user`) que agrupa el reseller.
+- `login_username` / `login_password`: acceso de ese reseller al panel (ver `auth`).
 - `caids`: restringen las CAIDs de su tarjeta (vacío = todas las servidas).
 - `port`: puerto asignado (vacío = primero del protocolo en `ncam.conf`).
 - `quota_lines`: cuota de líneas simultáneas (vacío = sin límite).
@@ -191,7 +201,8 @@ HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`
   `usermd5 = id_ + md5(username)` (NCam no publica el nombre en ese endpoint).
 
 Variables de entorno: `PANEL_CONFIG` (ruta del json), `PANEL_PORT`, `PANEL_DEMO=1`
-(solo backend demo), `PANEL_RESELLERS` (ruta del almacén de resellers).
+(solo backend demo), `PANEL_RESELLERS` (ruta del almacén de resellers),
+`PANEL_ADMIN_USER` / `PANEL_ADMIN_PASSWORD` (login del panel, override de `auth`).
 
 ---
 
@@ -200,7 +211,7 @@ Variables de entorno: `PANEL_CONFIG` (ruta del json), `PANEL_PORT`, `PANEL_DEMO=
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py            # o: .venv/bin/python run.py -p 9000
-.venv/bin/python -m pytest tests/  # 30 tests
+.venv/bin/python -m pytest tests/  # 56 tests
 ```
 
 ---
@@ -418,7 +429,11 @@ sudo systemctl restart ncam-panel
   y no lo subas a git con datos reales.
 - La autenticación del panel hacia NCam es HTTP Digest (challenge-response,
   no viaja la contraseña en claro), pero usa HTTPS igualmente delante.
-- `panel.json` lleva credenciales del webif: mismos permisos (`chmod 600`).
+- `panel.json` lleva credenciales del panel, del webif y del login (`auth`):
+  mismos permisos (`chmod 600`). Define `auth.admin_password` (o
+  `PANEL_ADMIN_PASSWORD`) en cualquier VPS pública: sin ella el panel no pide login.
+- Si guardas `admin_password` en claro, preferible `sha256:<hex>`; cambiarla
+  invalida todas las sesiones abiertas.
 
 ### 8.10 ¿NCam no está instalado en la VPS? (compilarlo)
 

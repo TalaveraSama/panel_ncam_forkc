@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .api.routes import router
+from .auth import install_auth
 from .config import PanelConfig, load_config
 from .adapters.mock_backend import MockBackend
 from .adapters.ncam_client import NcamClientBackend
@@ -69,6 +70,10 @@ def create_app(cfg: PanelConfig | None = None) -> FastAPI:
     app.state.registry = build_registry(cfg)
     app.state.cache = TTLCache()
     app.state.resellers = ResellerStore()
+
+    # Sesiones/roles (login de admin y resellers) — middleware siempre
+    # instalado; actúa solo si cfg.auth.admin_password está definido.
+    install_auth(app)
 
     # Rutas de API primero (ganan en orden de registro)...
     app.include_router(router, prefix="/api/v1")

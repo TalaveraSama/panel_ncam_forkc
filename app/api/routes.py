@@ -9,8 +9,16 @@ import asyncio
 import re
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ..auth import (
+    COOKIE_NAME,
+    authenticate,
+    is_reseller,
+    session_of,
+    sign_session,
+)
 from ..domain.reseller import ResellerInput, ResellerStore
 from ..ports.ncam_backend import BackendError, NcamBackend, UserNotFoundError
 from ..services.aggregator import ServerAggregator
@@ -240,6 +248,64 @@ async def log(request: Request, server: str | None = None, lastid: int = 0):
     return {"lines": [ln.model_dump() for ln in lines]}
 
 
+# ------------------------------------------------------------ sesión ---
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/auth/login")
+async def auth_login(request: Request, body: LoginIn):
+    """Valida admin o reseller y firma la cookie de sesión."""
+    cfg = request.app.state.cfg
+    if not cfg.auth.admin_password:
+        raise HTTPException(status_code=400, detail="login no configurado")
+    sess = authenticate(
+        cfg, request.app.state.resellers, body.username, body.password
+    )
+    if sess is None:
+        # pequeño retardo anti-fuerza bruta
+        import asyncio
+        await asyncio.sleep(0.4)
+        raise HTTPException(status_code=401, detail="usuario o contraseña incorrectos")
+    token = sign_session(
+        sess, request.app.state.auth_secret, cfg.auth.session_hours
+    )
+    resp = JSONResponse(sess)
+    resp.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=cfg.auth.session_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return resp
+
+
+@router.post("/auth/logout")
+async def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE_NAME, path="/")
+    return resp
+
+
+@router.get("/auth/me")
+async def auth_me(request: Request):
+    """Info de sesión para la SPA: {enabled, role, user, ...}."""
+    cfg = request.app.state.cfg
+    enabled = bool(cfg.auth.admin_password)
+    if not enabled:
+        # Sin login configurado: el panel se comporta como admin.
+        return {"enabled": False, "role": "admin", "user": None}
+    sess = session_of(request)
+    if not sess:
+        return {"enabled": True, "role": None, "user": None}
+    return {"enabled": True, **sess}
+
+
 # ------------------------------------------------------- resellers ---
 
 
@@ -263,9 +329,19 @@ def _reseller_service(request: Request, server: str | None) -> ResellerService:
 
 @router.get("/resellers")
 async def resellers_list(request: Request, server: str | None = None):
-    """Lista de resellers con líneas en vivo, stats CW y tarjeta de conexión."""
+    """Lista de resellers con líneas en vivo, stats CW y tarjeta de conexión.
+
+    Un reseller en sesión solo ve el suyo.
+    """
     svc = _reseller_service(request, server)
-    return await _run(svc.list_enriched)
+    data = await _run(svc.list_enriched)
+    if is_reseller(request):
+        rid = session_of(request).get("rid")
+        data = {
+            **data,
+            "resellers": [r for r in data.get("resellers", []) if r.get("id") == rid],
+        }
+    return data
 
 
 @router.post("/resellers", status_code=201)
@@ -291,6 +367,8 @@ async def reseller_delete(request: Request, reseller_id: str):
 @router.get("/resellers/{reseller_id}/card")
 async def reseller_card(request: Request, reseller_id: str, server: str | None = None):
     """Tarjeta de conexión presentable de un reseller (fresca)."""
+    if is_reseller(request) and session_of(request).get("rid") != reseller_id:
+        raise HTTPException(status_code=404, detail=f"reseller no encontrado: {reseller_id}")
     svc = _reseller_service(request, server)
     card = await _run(lambda: svc.card_for(reseller_id))
     if card is None:

@@ -13,6 +13,8 @@
       "status": "activo",
       "quota_lines": 20,
       "note": "Pago mensual · soporte por WhatsApp +505 0000-0000",
+      "login_username": "",
+      "login_password": "",
       "created": "2026-12-12"
     },
     {
@@ -31,6 +33,8 @@
       "status": "activo",
       "quota_lines": 5,
       "note": "Línea compartida · 2 dispositivos",
+      "login_username": "",
+      "login_password": "",
       "created": "2026-12-12"
     },
     {
@@ -46,6 +50,8 @@
       "status": "suspendido",
       "quota_lines": null,
       "note": "",
+      "login_username": "",
+      "login_password": "",
       "created": "2026-12-12"
     }
   ]

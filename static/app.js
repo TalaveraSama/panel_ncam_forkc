@@ -164,6 +164,7 @@ let defaultServer = "";
 let pollTimer = null;
 let healthTimer = null;
 let refreshing = false;
+let sessionInfo = null;
 let caidQuery = "";
 let openReader = null;
 const logState = { lines: [], lastId: 0, paused: false, filter: "" };
@@ -755,6 +756,8 @@ function inputFromReseller(r, extra = {}) {
     status: r.status || "activo",
     quota_lines: r.quota_lines ?? null,
     note: r.note || "",
+    login_username: r.login_username || "",
+    login_password: r.login_password || "",
     ...extra,
   };
 }
@@ -1007,6 +1010,16 @@ function openResellerModal(state) {
                 <option value="suspendido" ${r && r.status === "suspendido" ? "selected" : ""}>suspendido</option>
               </select>
             </div>
+            <div class="field">
+              <label for="f-login-user">Usuario de acceso al panel</label>
+              <input id="f-login-user" class="mono" value="${esc(r ? r.login_username || "" : "")}" placeholder="opcional" maxlength="32">
+              <span class="hint">vacío = este reseller no entra al panel</span>
+            </div>
+            <div class="field">
+              <label for="f-login-pass">Contraseña de acceso</label>
+              <input id="f-login-pass" class="mono" type="password" value="${esc(r ? r.login_password || "" : "")}" placeholder="mínimo 4" maxlength="128">
+              <span class="hint">su sesión solo ve sus resellers; nada del resto del panel</span>
+            </div>
             <div class="field full">
               <label for="f-note">Nota para la tarjeta</label>
               <textarea id="f-note" placeholder="Activación inmediata · soporte WhatsApp…">${esc(r ? r.note : "")}</textarea>
@@ -1047,6 +1060,8 @@ function openResellerModal(state) {
         .map((s) => parseInt(s, 16)).filter((n) => !Number.isNaN(n)),
       status: overlay.querySelector("#f-status").value,
       note: overlay.querySelector("#f-note").value,
+      login_username: overlay.querySelector("#f-login-user").value.trim(),
+      login_password: overlay.querySelector("#f-login-pass").value,
     };
     try {
       if (state.mode === "edit") await apiSend("PUT", `/resellers/${state.id}`, body);
@@ -1290,15 +1305,117 @@ function startClock() {
   setInterval(tick, 1000);
 }
 
+/* ------------------------------------------------ sesión/login --- */
+
+async function fetchMe() {
+  try {
+    const res = await fetch("/api/v1/auth/me");
+    if (res.ok) return await res.json();
+  } catch (_) { /* sin red → panel abierto */ }
+  return { enabled: false, role: "admin", user: null };
+}
+
+function showLogin() {
+  if (document.getElementById("login-screen")) return;
+  const ov = document.createElement("div");
+  ov.className = "login-screen";
+  ov.id = "login-screen";
+  ov.innerHTML = `
+    <div class="login-card">
+      <div class="login-brand">
+        <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true"><path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#22d3ee" opacity=".9"/><path d="M10 20V12l6 4 6-4v8" stroke="#0a0e15" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div><strong>NCam Panel</strong><small>inicia sesión para continuar</small></div>
+      </div>
+      <form id="login-form" novalidate>
+        <div id="login-error" class="form-error" style="display:none"></div>
+        <div class="field">
+          <label for="lg-user">Usuario</label>
+          <input id="lg-user" class="mono" autocomplete="username" required>
+        </div>
+        <div class="field">
+          <label for="lg-pass">Contraseña</label>
+          <input id="lg-pass" type="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="btn login-btn">Entrar</button>
+      </form>
+    </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector("#login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = ov.querySelector("#login-error");
+    errBox.style.display = "none";
+    const username = ov.querySelector("#lg-user").value.trim();
+    const password = ov.querySelector("#lg-pass").value;
+    try {
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `error HTTP ${res.status}`);
+      }
+      location.reload();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.style.display = "block";
+    }
+  });
+  ov.querySelector("#lg-user").focus();
+}
+
+function applySessionUI() {
+  const lo = document.getElementById("logout-btn");
+  if (lo && sessionInfo && sessionInfo.enabled) {
+    lo.style.display = "";
+    const label = sessionInfo.role === "reseller"
+      ? `reseller: ${sessionInfo.name || sessionInfo.user}`
+      : `admin: ${sessionInfo.user}`;
+    lo.title = `Cerrar sesión — ${label}`;
+    lo.onclick = async () => {
+      try { await fetch("/api/v1/auth/logout", { method: "POST" }); } catch (_) {}
+      location.reload();
+    };
+  }
+
+  // Reseller: sin selector de servidor, sin salud NCam, solo su vista.
+  if (sessionInfo && sessionInfo.role === "reseller") {
+    document.querySelectorAll("#nav a").forEach((a) => {
+      a.style.display = a.dataset.view === "resellers" ? "" : "none";
+    });
+    const srv = document.querySelector(".srv-label");
+    if (srv) srv.style.display = "none";
+    const health = document.getElementById("health");
+    if (health) health.style.display = "none";
+    const side = document.getElementById("side-status");
+    if (side) {
+      side.innerHTML =
+        `<span class="pill ok"><i class="dot"></i>${esc(sessionInfo.name || sessionInfo.user)}</span>`;
+    }
+    currentServer = ""; // el backend resuelve su servidor por defecto
+    if (location.hash !== "#/resellers") location.hash = "#/resellers";
+  }
+}
+
 /* --------------------------------------------------- boot */
 
 async function boot() {
   startClock();
-  await refreshServerSelect();
+  sessionInfo = await fetchMe();
+  if (sessionInfo.enabled && !sessionInfo.role) {
+    showLogin();
+    return;
+  }
+  applySessionUI();
+  const isAdmin = !sessionInfo || sessionInfo.role !== "reseller";
+  if (isAdmin) await refreshServerSelect();
   window.addEventListener("hashchange", route);
   await route();
-  refreshHealth();
-  healthTimer = setInterval(refreshHealth, 15000);
+  if (isAdmin) {
+    refreshHealth();
+    healthTimer = setInterval(refreshHealth, 15000);
+  }
 }
 
 document.addEventListener("DOMContentLoaded", boot);
