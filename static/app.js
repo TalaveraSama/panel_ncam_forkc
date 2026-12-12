@@ -73,12 +73,24 @@ function emptyState(icon, title, msg, btnHtml = "") {
 }
 
 function renderError(err) {
+  const msg = err && err.message ? err.message : String(err);
   const suggestDemo = currentServer !== "demo"
     ? `<button class="btn" id="use-demo">Usar datos demo</button>` : "";
+  // Pista de diagnóstico cuando falla la conexión con el webif de NCam.
+  const hint = /sin conexión|HTTP 403|HTTP 502/.test(msg)
+    ? `<div class="error-hint">
+         <b>Posibles causas:</b> NCam no está corriendo en esa máquina ·
+         <span class="mono">[webif] httpport</span> de <span class="mono">ncam.conf</span>
+         distinto al de <span class="mono">base_url</span> en <span class="mono">panel.json</span> ·
+         NCam en otra máquina: revisa la IP y <span class="mono">httpallowed</span> (da
+         <span class="mono">HTTP 403</span> si la IP del panel no está permitida).
+         Tras editar <span class="mono">panel.json</span>: <span class="mono">sudo systemctl restart ncam-panel</span>.
+       </div>`
+    : "";
   $("#view").innerHTML = emptyState(
     "⚠",
     "No se pudo cargar",
-    esc(err && err.message ? err.message : String(err)),
+    esc(msg) + hint,
     `<button class="btn" id="retry">Reintentar</button>${suggestDemo}`
   );
   const retry = $("#retry");
