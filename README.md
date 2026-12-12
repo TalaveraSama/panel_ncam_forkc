@@ -328,8 +328,22 @@ curl -s http://127.0.0.1:8080/api/v1/health
 
 ### 8.5 Servicio systemd (arranque automático)
 
+**Atajo (recomendado):** el repo incluye el instalador del servicio — crea el
+venv, instala dependencias, escribe la unidad `ncam-panel`, la arranca y
+verifica el health:
+
+```bash
+cd /opt/panel_ncam_forkc
+git pull origin arena/5cc1a495-panel-ncam-forkc
+sudo bash scripts/install-panel.sh
+curl -s http://127.0.0.1:8080/api/v1/health   # → "panel":{"ok":true, ...}
+```
+
+Si prefieres crear la unidad a mano:
+
 ```bash
 # USUARIO = el usuario con el que te conectas por SSH (mira: whoami)
+# (si todo lo haces como root, $USER=root y funciona igual)
 sudo tee /etc/systemd/system/ncam-panel.service > /dev/null << UNIT
 [Unit]
 Description=NCam Panel multi-CAID
