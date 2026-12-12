@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NCam Panel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7L4 23V9z' fill='%2322d3ee'/%3E%3Cpath d='M10 20V12l6 4 6-4v8' stroke='%230a0e15' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="shell">
+
+  <aside class="sidebar">
+    <a class="brand" href="#/dashboard">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="30" height="30"><path d="M16 2l12 7v14l-12 7L4 23V9z" fill="currentColor" opacity=".9"/><path d="M10 20V12l6 4 6-4v8" stroke="#0a0e15" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="brand-text"><strong>NCam</strong><small>Panel multi-CAID</small></span>
+    </a>
+
+    <nav class="nav" id="nav" aria-label="Navegación principal">
+      <a data-view="dashboard" href="#/dashboard" title="Panel">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+        <span>Panel</span>
+      </a>
+      <a data-view="caids" href="#/caids" title="Vista multi-CAID">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+        <span>Multi-CAID</span>
+      </a>
+      <a data-view="ports" href="#/ports" title="Puertos NCam">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v6M15 3v6"/><path d="M6 9h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V9z"/><path d="M12 18v3"/></svg>
+        <span>Puertos</span>
+      </a>
+      <a data-view="readers" href="#/readers" title="Lectores">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h4M7 13h7"/><circle cx="17.5" cy="12.5" r="1.8"/></svg>
+        <span>Lectores</span>
+      </a>
+      <a data-view="users" href="#/users" title="Usuarios">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5.5 6.5-5.5s5.7 2.1 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 20c-.3-1.6-.9-3-1.8-4.1"/></svg>
+        <span>Usuarios</span>
+      </a>
+      <a data-view="log" href="#/log" title="Registro en vivo">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg>
+        <span>Registro</span>
+      </a>
+      <a data-view="servers" href="#/servers" title="Servidores NCam">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        <span>Servidores</span>
+      </a>
+    </nav>
+
+    <footer class="sidebar-foot" id="side-status">
+      <span class="pill neutral"><i class="dot"></i>conectando…</span>
+    </footer>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <h1 id="view-title">Panel</h1>
+      <div class="topbar-right">
+        <label class="srv-label" title="Servidor NCam activo">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+          <select id="server-select" aria-label="Servidor"></select>
+        </label>
+        <span class="health" id="health" title="Estado del servidor seleccionado"><i class="dot"></i><span id="health-text">…</span></span>
+        <span class="clock mono" id="clock">--:--:--</span>
+      </div>
+    </header>
+    <main class="view" id="view"></main>
+  </div>
+
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,1 +1,202 @@
-# panel_ncam_forkc
+# NCam Panel — panel web moderno multi-CAID
+
+Panel web nuevo para [NCam](https://github.com/fairbird/NCam) construido desde cero sobre
+un **modelo de código propio** (arquitectura hexagonal), con visión **multi-CAID en un
+solo puerto**: la API y la interfaz viven en un único puerto, y el panel agrega todos los
+CAIDs de la instancia NCam en una sola vista unificada.
+
+```
+python run.py          # panel en http://localhost:8080  (API + UI, un solo puerto)
+```
+
+---
+
+## 1. Características
+
+| Vista | Qué muestra |
+|---|---|
+| **Panel** | KPIs en vivo (ECM/min, CW ok/nok/timeout, caché, lectores, usuarios, EMM), clientes activos con su CAID y canal actual, ficha del servidor |
+| **Multi-CAID** ⭐ | Índice agregado por CAID: canales **en aire ahora**, lectores que la sirven, claves/entitlements, ECM acumulados (ok/total/media) y **puertos** que la publican |
+| **Puertos** | Tabla real de `ncam.conf` parseda: qué CAID(s) sirve cada puerto, con badge **MULTI-CAID** cuando un mismo puerto newcamd sirve varios CAIDs |
+| **Lectores** | Estado, protocolo, CAIDs (config ∪ stats ∪ filas ECM), ECM ok/nok/timeout, peso LB; fila expandible con detalle ECM por canal y contadores EMM |
+| **Usuarios** | Estado, protocolo, origen y contadores CW (ok/nok/caché/timeout) |
+| **Registro** | Log en vivo de NCam (poll incremental por `lastid`), filtro, pausa, colores por severidad |
+| **Servidores** | Salud de todas las instancias configuradas + servidor demo de respaldo; conmutación en un clic |
+
+Además:
+
+- **Modo demo** (`demo`): backend con datos multi-CAID de ejemplo, siempre disponible con
+  id `demo` como respaldo si el NCam real no responde.
+- **Multi-servidor**: varios NCam en `panel.json`, un único puerto para todos.
+- **Digest auth** implementado a mano (compatible con `check_auth()` de NCam).
+
+---
+
+## 2. Arquitectura — modelo de código propuesto
+
+Arquitectura **hexagonal (puertos y adaptadores)** en Python 3.11 + FastAPI en el backend
+y una **SPA sin build** (JS/CSS vanilla) en el frontend. Sin frameworks pesados, sin
+pasos de compilación, despliegue = `python run.py`.
+
+```
+panel_ncam_forkc/
+├── run.py                  # arranque: uvicorn en UN puerto
+├── panel.json              # servidores NCam, puerto, modo demo
+├── app/
+│   ├── main.py             # fábrica FastAPI: /api/v1/* + SPA, Registry de backends
+│   ├── config.py           # PanelConfig (panel.json + env PANEL_PORT/PANEL_DEMO)
+│   ├── domain/             # ← núcleo puro, sin I/O, testeable sin red
+│   │   ├── caid.py         #    diccionario CAID→nombre (extraído del código NCam)
+│   │   ├── models.py       #    modelos pydantic tolerantes
+│   │   └── configparse.py  #    parsers de ncam.conf (puertos) y ncam.server
+│   ├── ports/
+│   │   └── ncam_backend.py # Protocol NcamBackend + BackendError (la interfaz)
+│   ├── adapters/           # ← implementaciones del puerto
+│   │   ├── digest.py       #    Digest MD5 (httpx.Auth) exacto de NCam
+│   │   ├── ncam_client.py  #    cliente real: JSON/XML/CDATA/base64 de NCam
+│   │   └── mock_backend.py #    backend demo multi-CAID
+│   ├── services/
+│   │   ├── cache.py        #    caché TTL con lock por clave
+│   │   └── aggregator.py   #    ⭐ índice multi-CAID (canales+lectores+ECM+puertos)
+│   └── api/
+│       └── routes.py       #    endpoints REST /api/v1/*
+├── static/                 # SPA: index.html + styles.css + app.js (sin build)
+└── tests/                  # 30 tests: dominio, digest, agregador, API
+```
+
+**Flujo de datos:**
+
+```
+NCam (Digest+JSON/XML) ──► adapters/ncam_client ──► normaliza a modelos de dominio
+                                                        │
+SPA (fetch) ◄── api/routes ◄── services/aggregator ◄─────┘  (caché TTL compartida)
+```
+
+Principios del modelo:
+
+1. **El dominio no importa FastAPI ni httpx** — parsers y diccionario CAID son funciones
+   puras; se testean sin red.
+2. **Un solo puerto `NcamBackend`** — el panel solo conoce ese Protocol; el cliente real,
+   el mock y cualquier futuro backend (doble de tests, otro server) son intercambiables.
+3. **Normalización en el adaptador** — las particularidades sucias de la API de NCam
+   (hex sin `0x`, campos JSON-encoded, XML embebido en URLs `.json`, base64 en el log)
+   viven solo en `ncam_client.py`.
+4. **Agregación en servicios** — el índice multi-CAID combina 5 fuentes con caché TTL y
+   sin duplicar peticiones (locks por clave).
+5. **SPA sin build** — cero dependencias de Node, el backend sirve los estáticos.
+
+---
+
+## 3. Multi-CAID en un solo puerto
+
+Se cubren los dos sentidos de la frase:
+
+**(a) El propio panel es multi-CAID en un solo puerto.** Todo el contenido (estado,
+lectores, usuarios, log, índice multi-CAID y N instancias NCam configuradas) se sirve
+desde `http://<host>:8080` — un único puerto para API + interfaz.
+
+**(b) El panel muestra y parsea la nativa de NCam.** NCam soporta servir varios CAIDs
+desde un mismo puerto newcamd con la sintaxis de `ncam.conf`:
+
+```ini
+[newcamd]
+#                     ┌─ CAID 0500   ┌─ CAID 1810   ┌─ CAID 0604
+port = 15000@0500:000000,1810:000000,0604:000001 ; 15001@0100:000000
+```
+
+Cada token con `:` después del `@` crea un **filtro CAID nuevo** en el mismo puerto
+(esto es exactamente lo que hace `chk_port_tab()` de `ncam-conf-chk.c`: `nfilts++` por
+token con dos puntos). El parser del panel (`app/domain/configparse.py`) replica esa
+semántica y la vista **Puertos** lo resalta con el badge `MULTI-CAID`.
+
+Por qué funciona en NCam: el proceso ECM (`newcamd_process_ecm`) toma la CAID de la
+cabecera del propio ECM y la despacha a los lectores correspondientes; los filtros del
+puerto se usan sobre todo para EMM/login. Es decir, **un puerto newcamd puede atender
+ECMs de varios CAIDs simultáneamente** — el panel lo hace visible en la vista Multi-CAID
+asociando cada CAID a los puertos que la publican (badge ⚡ cuando el puerto está
+compartido).
+
+---
+
+## 4. API (`/api/v1`)
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /health` | Salud del panel y de todos los servidores |
+| `GET /servers` | Lista de servidores configurados |
+| `GET /status?server=` | Estado NCam: versión, uptime, totals, sysinfo, clientes activos |
+| `GET /caids?server=` | ⭐ Índice multi-CAID agregado |
+| `GET /ports?server=` | Tabla de puertos con filtros CAID por puerto |
+| `GET /readers?server=` | Lectores + configuración + estadísticas ECM/EMM (bundle) |
+| `GET /users?server=` | Usuarios con contadores CW |
+| `GET /entitlements?server=&label=` | Entitlements de un lector |
+| `GET /log?server=&lastid=` | Líneas de log nuevas desde `lastid` (incremental) |
+
+Todos aceptan `?server=<id>`; por defecto el primero de `panel.json`. Errores de NCam →
+HTTP 502 con detalle; servidor inexistente → 404. Docs interactivas en `/docs`.
+
+---
+
+## 5. Configuración
+
+`panel.json`:
+
+```json
+{
+  "port": 8080,
+  "poll_seconds": 5,
+  "demo": false,
+  "servers": [
+    { "id": "local", "name": "NCam local", "base_url": "http://127.0.0.1:8888",
+      "username": "admin", "password": "admin" }
+  ]
+}
+```
+
+Variables de entorno: `PANEL_CONFIG` (ruta del json), `PANEL_PORT`, `PANEL_DEMO=1`
+(solo backend demo).
+
+---
+
+## 6. Arranque y tests
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python run.py            # o: .venv/bin/python run.py -p 9000
+.venv/bin/python -m pytest tests/  # 30 tests
+```
+
+---
+
+## 7. Notas del análisis de código NCam (base del panel)
+
+Todo el diseño sale de leer `fairbird/NCam` (verificado contra `git6e955fc`):
+
+- **API**: `/ncamapi.json?part=…` con `apicall=2` (JSON), pero **`readerstats`,
+  `files`, `failban` y `ecmhistory` devuelven XML incluso en URLs `.json`** — el
+  adaptador los pide por `/ncamapi.xml` y parsea `ElementTree`.
+- **`part=files`** devuelve `<file><![CDATA[…]]></file>` con el contenido crudo de
+  `ncam.conf`/`ncam.server` — es la vía para leer la config sin acceso al disco
+  (de ahí salen los puertos y los `[reader]`).
+- **`part=entitlement`** devuelve JSON **vacío para claves del emulador** (la rama
+  `item->isKey` en `send_ncam_entitlement()` escribe solo HTML y hace `continue`);
+  por eso el índice multi-CAID combina entitlements **y** `caid` de `ncam.server`.
+- **`logpoll.html`** exige Digest y devuelve cada línea en **base64**
+  (`{ncam:{lines:[{id,usr,line}]}}`); se decodifica en el adaptador.
+- **`userstats`** no publica el nombre de usuario (solo `usermd5 = id_ + md5(usr)`);
+  los nombres reales aparecen en `status.client[].name_enc` — la vista Usuarios lo
+  indica con el hash corto.
+- **Digest**: `A1=MD5(user:Forbidden:pass)`, `A3=MD5(A1:nonce:nc:cnonce:auth:A2)`,
+  `uri` = path+query exactos (`module-webif-lib.c:471-500`) — implementado en
+  `app/adapters/digest.py` y testeado contra el reto literal del webif.
+- **Diccionario CAID** (`app/domain/caid.py`): extraído de `module-emulator.c`
+  (`emu_add_entitlement`), los `.caids` de cada `reader-*.c` y los comentarios de
+  `cardlist.c` (p. ej. familia `0x17` = Betacrypt).
+
+### Limitaciones conocidas / roadmap
+
+- `userstats` no trae nombres (limitación de NCam, no del panel).
+- Las claves del emulador no aparecen en el contador "Claves" del índice multi-CAID
+  (mismo motivo); los CAIDs sí se detectan vía config/stats.
+- `serverconfig` de la API NCam está sin implementar en NCam ("not yet avail"), por
+  ahora el panel es de **solo lectura** (más un visor de config que un editor).
