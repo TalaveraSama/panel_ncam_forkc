@@ -6,11 +6,13 @@ servidor principal). Los errores del backend NCam se traducen a 502.
 from __future__ import annotations
 
 import asyncio
+import re
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from ..domain.reseller import ResellerInput, ResellerStore
-from ..ports.ncam_backend import BackendError, NcamBackend
+from ..ports.ncam_backend import BackendError, NcamBackend, UserNotFoundError
 from ..services.aggregator import ServerAggregator
 from ..services.reseller_service import ResellerService
 
@@ -41,6 +43,9 @@ def _wrap(coro):
 async def _run(factory):
     try:
         return await factory()
+    except UserNotFoundError as exc:
+        # Subclase de BackendError: 404 antes que 502.
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except BackendError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -113,9 +118,110 @@ async def readers(request: Request, server: str | None = None):
 
 @router.get("/users")
 async def users(request: Request, server: str | None = None):
+    """Lista de usuarios + grupo/CAIDs de ncam.user (para precargar el editor)."""
     b = _backend(request, server)
     items = await _run(lambda: _agg(request, b).users())
-    return {"users": [u.model_dump() for u in items]}
+    accounts = await _run(lambda: b.user_accounts())
+    by_name = {a.get("username", ""): a for a in accounts}
+    out = []
+    for u in items:
+        d = u.model_dump()
+        acc = by_name.get(u.name)
+        if acc:
+            d["group"] = acc.get("group", "")
+            d["caids"] = acc.get("caids", "")
+        out.append(d)
+    return {"users": out}
+
+
+# ------------------------------------------- gestión de usuarios (líneas) ---
+
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+
+
+class UserCreateIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=64)
+    group: str = "1"
+    caids: str = ""
+
+
+class UserUpdateIn(BaseModel):
+    password: str | None = Field(default=None, min_length=1, max_length=64)
+    group: str | None = None
+    caids: str | None = None
+
+
+class UserEnabledIn(BaseModel):
+    enabled: bool
+
+
+def _check_username(username: str) -> None:
+    if not _USERNAME_RE.match(username):
+        raise HTTPException(
+            status_code=400,
+            detail="usuario no válido: 1-32 caracteres (letras, números, . _ -)",
+        )
+
+
+def _invalidate_users(request: Request, b: NcamBackend) -> None:
+    """Tras mutar usuarios, la lista cachéada debe refrescarse ya."""
+    cache = getattr(request.app.state, "cache", None)
+    if cache is not None:
+        cache.invalidate(f"{b.id}:users")
+        cache.invalidate(f"{b.id}:status")
+
+
+@router.post("/users", status_code=201)
+async def user_create(request: Request, body: UserCreateIn, server: str | None = None):
+    """Crea una línea (cuenta) en NCam, habilitada y con sus CAIDs."""
+    _check_username(body.username)
+    b = _backend(request, server)
+    group = body.group.strip() or "1"
+    caids = body.caids.strip()
+    await _run(
+        lambda: b.create_user(body.username, body.password, group, caids)
+    )
+    _invalidate_users(request, b)
+    return {"username": body.username, "created": True}
+
+
+@router.put("/users/{username}")
+async def user_update(
+    request: Request, username: str, body: UserUpdateIn, server: str | None = None
+):
+    """Actualiza contraseña/grupo/CAIDs de una línea existente."""
+    _check_username(username)
+    if body.password is None and body.group is None and body.caids is None:
+        raise HTTPException(status_code=400, detail="nada que actualizar")
+    b = _backend(request, server)
+    await _run(
+        lambda: b.update_user(username, body.password, body.group, body.caids)
+    )
+    _invalidate_users(request, b)
+    return {"username": username, "updated": True}
+
+
+@router.post("/users/{username}/enabled")
+async def user_set_enabled(
+    request: Request, username: str, body: UserEnabledIn, server: str | None = None
+):
+    """Habilita/deshabilita una línea sin eliminarla."""
+    _check_username(username)
+    b = _backend(request, server)
+    await _run(lambda: b.set_user_enabled(username, body.enabled))
+    _invalidate_users(request, b)
+    return {"username": username, "enabled": body.enabled}
+
+
+@router.delete("/users/{username}", status_code=204)
+async def user_delete(request: Request, username: str, server: str | None = None):
+    """Elimina una línea de NCam (ncam.user)."""
+    _check_username(username)
+    b = _backend(request, server)
+    await _run(lambda: b.delete_user(username))
+    _invalidate_users(request, b)
+    return None
 
 
 @router.get("/entitlements")

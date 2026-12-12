@@ -19,7 +19,7 @@ python run.py          # panel en http://localhost:8080  (API + UI, un solo puer
 | **Multi-CAID** ⭐ | Índice agregado por CAID: canales **en aire ahora**, lectores que la sirven, claves/entitlements, ECM acumulados (ok/total/media) y **puertos** que la publican |
 | **Puertos** | Tabla real de `ncam.conf` parseda: qué CAID(s) sirve cada puerto, con badge **MULTI-CAID** cuando un mismo puerto newcamd sirve varios CAIDs |
 | **Lectores** | Estado, protocolo, CAIDs (config ∪ stats ∪ filas ECM), ECM ok/nok/timeout, peso LB; fila expandible con detalle ECM por canal y contadores EMM |
-| **Usuarios** | Estado, protocolo, origen y contadores CW (ok/nok/caché/timeout) |
+| **Usuarios** | Estado, protocolo, origen y contadores CW + **añadir/editar/borrar/activar líneas** en NCam |
 | **Resellers** ⭐ | Gestión de resellers (cuentas NCam agrupadas) + **tarjeta de conexión presentable**: host, puerto multi-CAID, protocolo, CAIDs, grupo y credenciales, con botones de copiar (texto listo para WhatsApp) |
 | **Registro** | Log en vivo de NCam (poll incremental por `lastid`), filtro, pausa, colores por severidad |
 | **Servidores** | Salud de todas las instancias configuradas + servidor demo de respaldo; conmutación en un clic |
@@ -132,6 +132,7 @@ compartido).
 | `GET /ports?server=` | Tabla de puertos con filtros CAID por puerto |
 | `GET /readers?server=` | Lectores + configuración + estadísticas ECM/EMM (bundle) |
 | `GET /users?server=` | Usuarios con contadores CW |
+| `POST /users` · `PUT/DELETE /users/{name}` · `POST /users/{name}/enabled` | **Gestión de líneas**: crear/editar/borrar/activar cuentas en NCam (`userconfig`/`userstats`) |
 | `GET /entitlements?server=&label=` | Entitlements de un lector |
 | `GET /log?server=&lastid=` | Líneas de log nuevas desde `lastid` (incremental) |
 | `GET /resellers?server=` | Resellers con líneas en vivo, stats CW y **tarjeta de conexión** |
@@ -219,9 +220,9 @@ Todo el diseño sale de leer `fairbird/NCam` (verificado contra `git6e955fc`):
   por eso el índice multi-CAID combina entitlements **y** `caid` de `ncam.server`.
 - **`logpoll.html`** exige Digest y devuelve cada línea en **base64**
   (`{ncam:{lines:[{id,usr,line}]}}`); se decodifica en el adaptador.
-- **`userstats`** no publica el nombre de usuario (solo `usermd5 = id_ + md5(usr)`);
-  los nombres reales aparecen en `status.client[].name_enc` — la vista Usuarios lo
-  indica con el hash corto.
+- **`userstats`** en JSON no publica el nombre (solo `usermd5 = id_ + md5(usr)`),
+  así que la vista Usuarios usa **`ncamapi.xml?part=userstats`**, que sí trae el
+  atributo `name` en claro — necesario también para crear/borrar líneas.
 - **Digest**: `A1=MD5(user:Forbidden:pass)`, `A3=MD5(A1:nonce:nc:cnonce:auth:A2)`,
   `uri` = path+query exactos (`module-webif-lib.c:471-500`) — implementado en
   `app/adapters/digest.py` y testeado contra el reto literal del webif.

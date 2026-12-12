@@ -22,6 +22,10 @@ class BackendError(Exception):
     """Error al hablar con el backend NCam (red, auth, respuesta inválida)."""
 
 
+class UserNotFoundError(BackendError):
+    """El usuario indicado no existe en el backend (-> HTTP 404)."""
+
+
 @runtime_checkable
 class NcamBackend(Protocol):
     id: str
@@ -61,6 +65,31 @@ class NcamBackend(Protocol):
 
     async def user_accounts(self) -> list[dict]:
         """Bloques [user] de ncam.user: {username, password, group, disabled}."""
+        ...
+
+    # ------------------------------------------------ gestión de usuarios ---
+    async def create_user(
+        self, username: str, password: str, group: str = "1", caids: str = ""
+    ) -> None:
+        """Crea una cuenta en NCam (habilitada) y verifica que aparece."""
+        ...
+
+    async def update_user(
+        self,
+        username: str,
+        password: str | None = None,
+        group: str | None = None,
+        caids: str | None = None,
+    ) -> None:
+        """Actualiza campos de una cuenta existente (None = no tocar)."""
+        ...
+
+    async def delete_user(self, username: str) -> None:
+        """Elimina la cuenta de NCam y verifica que desaparece."""
+        ...
+
+    async def set_user_enabled(self, username: str, enabled: bool) -> None:
+        """Habilita/deshabilita una cuenta sin eliminarla."""
         ...
 
     async def aclose(self) -> None:

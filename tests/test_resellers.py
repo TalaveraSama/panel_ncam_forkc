@@ -17,6 +17,7 @@ def test_usermd5_matches_ncam_formula():
 
 
 def test_parse_user_blocks():
+    # formato antiguo/OCR: [user] + username/password
     text = (
         "[user]\nusername = demo1\npassword = demo1\ngroup = 1\n\n"
         "[user]\nusername = otro\npassword = x\ngroup = 2\ndisabled = 1\n"
@@ -24,9 +25,32 @@ def test_parse_user_blocks():
     users = parse_user_blocks(text)
     assert len(users) == 2
     assert users[0] == {
-        "username": "demo1", "password": "demo1", "group": "1", "disabled": False
+        "username": "demo1", "password": "demo1", "group": "1",
+        "disabled": False, "caids": ""
     }
     assert users[1]["disabled"] is True
+
+
+def test_parse_user_blocks_canonical_account_format():
+    # formato real de NCam (write_userdb): [account] + user/pwd/caid
+    text = (
+        "# ncam.user generated automatically by NCAM Unofficial\n"
+        "\n[account]\n"
+        "user                          = linea01\n"
+        "pwd                           = secreta123\n"
+        "caid                          = 0500,1810\n"
+        "group                         = 1\n"
+        "\n[account]\n"
+        "user = otra\npwd = x\ngroup = 2\ndisabled = 1\n"
+    )
+    users = parse_user_blocks(text)
+    assert len(users) == 2
+    assert users[0] == {
+        "username": "linea01", "password": "secreta123", "group": "1",
+        "disabled": False, "caids": "0500,1810",
+    }
+    assert users[1]["disabled"] is True
+    assert users[1]["username"] == "otra"
 
 
 def test_store_crud(tmp_path):

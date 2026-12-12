@@ -144,9 +144,13 @@ def parse_reader_blocks(text: str) -> list[ReaderConfig]:
 
 
 def parse_user_blocks(text: str) -> list[dict]:
-    """Extrae los bloques [user] de un ncam.user (username/password/group).
+    """Extrae las cuentas de un ncam.user.
 
-    Devuelve dicts con claves: username, password, group, disabled.
+    NCam escribe bloques ``[account]`` con claves ``user``/``pwd`` (ver
+    ncam-config-account.c); los ficheros antiguos/OCR usan ``[user]`` con
+    ``username``/``password``. Se aceptan ambos formatos.
+
+    Devuelve dicts con claves: username, password, group, disabled, caids.
     """
     out: list[dict] = []
     block: dict[str, str] | None = None
@@ -154,20 +158,26 @@ def parse_user_blocks(text: str) -> list[dict]:
     def flush() -> None:
         if block is None:
             return
+        username = (block.get("username") or block.get("user") or "").strip()
+        password = block.get("password") or block.get("pwd") or ""
+        if not username:
+            return
         out.append(
             {
-                "username": block.get("username", "").strip(),
-                "password": block.get("password", ""),
-                "group": block.get("group", "").strip(),
-                "disabled": block.get("disabled", "0").strip().lower()
+                "username": username,
+                "password": password,
+                "group": (block.get("group") or "").strip(),
+                "disabled": (block.get("disabled") or "0").strip().lower()
                 in ("1", "true", "yes"),
+                "caids": (block.get("caid") or "").strip(),
             }
         )
 
     for line in _clean_lines(text):
         if line.startswith("[") and line.endswith("]"):
             flush()
-            block = {} if line[1:-1].strip().lower() == "user" else None
+            section = line[1:-1].strip().lower()
+            block = {} if section in ("user", "account") else None
             continue
         if block is None or "=" not in line:
             continue

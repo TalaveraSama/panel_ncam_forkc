@@ -17,6 +17,7 @@ from ..domain.models import (
     ReaderStats,
     UserInfo,
 )
+from ..ports.ncam_backend import BackendError, UserNotFoundError
 
 
 def _ecm(caid: int, provid: int, srvid: int, channel: str, avg: int, count: int, rc: int = 0) -> EcmRow:
@@ -37,6 +38,12 @@ class MockBackend:
     base_url = "http://demo.local:8888"
 
     def __init__(self) -> None:
+        # Mutaciones de usuarios hechas por la API (create/update/delete/
+        # enable): se aplican encima de la lista base de demostración para
+        # que el CRUD se pueda probar sin NCam.
+        self._created: dict[str, dict] = {}
+        self._deleted: set[str] = set()
+        self._updated: dict[str, dict] = {}
         self._log: list[LogLine] = [
             LogLine(id=1, usr="server", text="2026/12/12 04:45:19 00000000 s       (main) System name   = Linux"),
             LogLine(id=2, usr="server", text="2026/12/12 04:45:19 00000000 s       (main) Host name     = e2b.local"),
@@ -189,7 +196,7 @@ class MockBackend:
             ),
         ]
 
-    async def users(self) -> list[UserInfo]:
+    def _base_users(self) -> list[UserInfo]:
         return [
             UserInfo(usermd5="id_a2f1c9d0e4b7", name="demo1", status="active",
                      protocol="newcamd", ip="192.168.1.50", port=41000,
@@ -213,6 +220,103 @@ class MockBackend:
                      protocol="http", ip="127.0.0.1", port=8888,
                      stats={"cwok": 0, "cwnok": 0, "cwcache": 0, "cwtimeout": 0, "idle": 1}),
         ]
+
+    async def users(self) -> list[UserInfo]:
+        out: list[UserInfo] = []
+        for u in self._base_users():
+            if u.name and u.name in self._deleted:
+                continue
+            ov = self._updated.get(u.name)
+            if ov is not None and "disabled" in ov:
+                u = UserInfo(
+                    usermd5=u.usermd5,
+                    name=u.name,
+                    status="disabled" if ov["disabled"] else "active",
+                    protocol=u.protocol,
+                    ip=u.ip,
+                    port=u.port,
+                    stats=u.stats,
+                )
+            out.append(u)
+        for name, acc in self._created.items():
+            out.append(
+                UserInfo(
+                    usermd5=f"id_mock_{name}",
+                    name=name,
+                    status="disabled" if acc.get("disabled") else "active",
+                    protocol="newcamd",
+                    ip="",
+                    port=None,
+                    stats={"cwok": 0, "cwnok": 0, "cwcache": 0,
+                           "cwtimeout": 0, "idle": 0},
+                )
+            )
+        return out
+
+    # ------------------------------------------------ gestión de usuarios ---
+
+    def _account_names(self) -> set[str]:
+        names = {u.name for u in self._base_users() if u.name}
+        names |= set(self._created)
+        names -= self._deleted
+        return names
+
+    async def create_user(
+        self, username: str, password: str, group: str = "1", caids: str = ""
+    ) -> None:
+        if username in self._account_names():
+            raise BackendError(f"el usuario ya existe: {username}")
+        self._deleted.discard(username)
+        self._updated.pop(username, None)
+        self._created[username] = {
+            "password": password,
+            "group": group or "1",
+            "caids": caids,
+            "disabled": False,
+        }
+
+    async def update_user(
+        self,
+        username: str,
+        password: str | None = None,
+        group: str | None = None,
+        caids: str | None = None,
+    ) -> None:
+        if username not in self._account_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        if username in self._created:
+            acc = self._created[username]
+            if password:
+                acc["password"] = password
+            if group:
+                acc["group"] = group
+            if caids is not None:
+                acc["caids"] = caids
+            return
+        ov = self._updated.setdefault(username, {})
+        if password:
+            ov["password"] = password
+        if group:
+            ov["group"] = group
+        if caids is not None:
+            ov["caids"] = caids
+
+    async def delete_user(self, username: str) -> None:
+        if username not in self._account_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        if username in self._created:
+            del self._created[username]
+        else:
+            self._deleted.add(username)
+        self._updated.pop(username, None)
+
+    async def set_user_enabled(self, username: str, enabled: bool) -> None:
+        if username not in self._account_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        if username in self._created:
+            self._created[username]["disabled"] = not enabled
+        else:
+            self._updated.setdefault(username, {})["disabled"] = not enabled
 
     async def entitlements(self, label: str) -> list[Entitlement]:
         # Como en NCam real: el emulador no publica sus claves en este
@@ -320,12 +424,32 @@ class MockBackend:
         ]
 
     async def user_accounts(self) -> list[dict]:
-        return [
+        base = [
             {"username": "demo1", "password": "demo1", "group": "1", "disabled": False},
             {"username": "demo2", "password": "demo2", "group": "1", "disabled": False},
             {"username": "demo3", "password": "demo3", "group": "1", "disabled": False},
             {"username": "guest", "password": "guest", "group": "2", "disabled": True},
         ]
+        out: list[dict] = []
+        for acc in base:
+            name = acc["username"]
+            if name in self._deleted:
+                continue
+            ov = self._updated.get(name)
+            if ov:
+                acc = {**acc, **ov}
+            out.append(acc)
+        for name, acc in self._created.items():
+            entry = {
+                "username": name,
+                "password": acc["password"],
+                "group": acc["group"],
+                "disabled": acc["disabled"],
+            }
+            if acc.get("caids"):
+                entry["caids"] = acc["caids"]
+            out.append(entry)
+        return out
 
     async def aclose(self) -> None:
         return None

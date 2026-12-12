@@ -557,7 +557,15 @@ function renderUsers(data) {
     const s = u.stats || {};
     const nameCell = u.name
       ? `<b>${esc(u.name)}</b>`
-      : `<span class="mono dim" title="NCam no publica el nombre en userstats (solo usermd5)">${esc((u.usermd5 || "").replace(/^id_/, "").slice(0, 12))}…</span>`;
+      : `<span class="mono dim" title="entrada interna sin nombre (cliente HTTP)">${esc((u.usermd5 || "").replace(/^id_/, "").slice(0, 12))}…</span>`;
+    // NCam reporta "offline (disabled)" / "expired" — no solo "disabled".
+    const disabled = u.status.includes("disabled");
+    const actions = u.name ? `
+        <td class="user-actions">
+          <button class="btn ghost" data-user-edit="${esc(u.name)}" title="Editar contraseña/grupo/CAIDs">✏️</button>
+          <button class="btn ghost" data-user-toggle="${esc(u.name)}" data-enabled="${disabled ? "1" : "0"}" title="${disabled ? "Activar" : "Desactivar"}">${disabled ? "▶" : "⏸"}</button>
+          <button class="btn danger" data-user-del="${esc(u.name)}" title="Eliminar línea">🗑</button>
+        </td>` : `<td></td>`;
     return `
       <tr>
         <td>${nameCell}</td>
@@ -568,7 +576,7 @@ function renderUsers(data) {
         <td class="num mono">${nf(s.cwnok)}</td>
         <td class="num mono">${nf(s.cwcache)}</td>
         <td class="num mono">${nf(s.cwtimeout)}</td>
-        <td class="num mono">${nf(s.idle)}</td>
+        <td class="num mono">${nf(s.idle)}</td>${actions}
       </tr>`;
   }).join("");
 
@@ -577,17 +585,160 @@ function renderUsers(data) {
       <thead><tr>
         <th>Usuario</th><th>Estado</th><th>Protocolo</th><th>Origen</th>
         <th class="num">CW ok</th><th class="num">CW nok</th><th class="num">Caché</th>
-        <th class="num">Timeout</th><th class="num">Idle</th>
+        <th class="num">Timeout</th><th class="num">Idle</th><th>Acciones</th>
       </tr></thead>
       <tbody>${rows}</tbody>
-    </table></div>` : emptyState("◯", "Sin usuarios", "NCam no devolvió usuarios.");
+    </table></div>` : emptyState(
+      "◯",
+      "Sin usuarios",
+      "NCam no devolvió usuarios. Crea el primero con el botón de arriba.",
+      `<button class="btn" id="user-add-empty">＋ Añadir usuario</button>`
+    );
 
   $("#view").innerHTML = card(
     "Usuarios",
     table,
-    `<span class="hint">${users.length} cuenta(s)</span>`,
+    `<div style="display:flex;align-items:center;gap:10px">
+       <span class="hint">${users.length} cuenta(s)</span>
+       <button class="btn" id="user-add">＋ Añadir usuario</button>
+     </div>`,
     "tight"
   );
+
+  const openCreate = () => openUserModal({ mode: "create" });
+  const addBtn = $("#user-add");
+  if (addBtn) addBtn.onclick = openCreate;
+  const addEmpty = $("#user-add-empty");
+  if (addEmpty) addEmpty.onclick = openCreate;
+
+  document.querySelectorAll("[data-user-edit]").forEach((btn) => {
+    btn.onclick = () => {
+      const u = users.find((x) => x.name === btn.dataset.userEdit);
+      openUserModal({ mode: "edit", name: btn.dataset.userEdit, data: u });
+    };
+  });
+
+  document.querySelectorAll("[data-user-toggle]").forEach((btn) => {
+    btn.onclick = async () => {
+      const name = btn.dataset.userToggle;
+      const enable = btn.dataset.enabled === "1";
+      try {
+        await apiSend("POST", `/users/${encodeURIComponent(name)}/enabled`, { enabled: enable });
+        refresh(true);
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+
+  document.querySelectorAll("[data-user-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      const name = btn.dataset.userDel;
+      if (!confirm(`¿Eliminar la línea "${name}" de NCam? Se borrará de ncam.user y el cliente perderá acceso.`)) return;
+      try {
+        await apiSend("DELETE", `/users/${encodeURIComponent(name)}`);
+        refresh(true);
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+}
+
+/** Modal de creación/edición de línea (cuenta NCam). */
+function openUserModal(state) {
+  const editing = state.mode === "edit";
+  const name = state.name || "";
+
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.id = "usr-modal";
+  overlay.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>${editing ? `Editar línea “${esc(name)}”` : "Nueva línea (usuario NCam)"}</h3>
+        <button class="modal-close" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="usr-form">
+        <div class="modal-body">
+          <div id="usr-form-error" class="form-error" style="display:none"></div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="f-u-name">Usuario</label>
+              <input id="f-u-name" class="mono" ${editing ? "disabled" : "required"} maxlength="32"
+                     value="${esc(name)}" placeholder="cliente01">
+              <span class="hint">${editing ? "el nombre de la línea no se puede cambiar" : "letras, números, punto, guion bajo o guion (1-32)"}</span>
+            </div>
+            <div class="field full">
+              <label for="f-u-pass">Contraseña</label>
+              <input id="f-u-pass" class="mono" type="password" ${editing ? "" : "required"} maxlength="64"
+                     placeholder="${editing ? "vacío = no cambiar" : "secret123"}">
+            </div>
+            <div class="field">
+              <label for="f-u-group">Grupo</label>
+              <input id="f-u-group" class="mono"
+                     value="${esc(editing && state.data && state.data.group ? state.data.group : "1")}" placeholder="1">
+              <span class="hint">grupo NCam de la cuenta</span>
+            </div>
+            <div class="field">
+              <label for="f-u-caids">CAIDs (opcional)</label>
+              <input id="f-u-caids" class="mono"
+                     value="${esc(editing && state.data ? (state.data.caids || "") : "")}"
+                     placeholder="0500, 1810">
+              <span class="hint">${editing
+                ? "precargado de ncam.user; vacío = sin restricción"
+                : "hex separadas por coma; vacío = todas"}</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn ghost" id="usr-cancel">Cancelar</button>
+          <button type="submit" class="btn">${editing ? "Guardar cambios" : "Crear línea"}</button>
+        </div>
+      </form>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.querySelector(".modal-close").onclick = close;
+  overlay.querySelector("#usr-cancel").onclick = close;
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+
+  overlay.querySelector("#usr-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = overlay.querySelector("#usr-form-error");
+    errBox.style.display = "none";
+    const username = editing ? name : overlay.querySelector("#f-u-name").value.trim();
+    const password = overlay.querySelector("#f-u-pass").value;
+    const group = overlay.querySelector("#f-u-group").value.trim() || "1";
+    const caids = overlay.querySelector("#f-u-caids").value.trim();
+    if (!editing && !username) {
+      errBox.textContent = "El usuario es obligatorio.";
+      errBox.style.display = "block";
+      return;
+    }
+    if (!editing && !password) {
+      errBox.textContent = "La contraseña es obligatoria.";
+      errBox.style.display = "block";
+      return;
+    }
+    try {
+      if (editing) {
+        const body = {};
+        if (password) body.password = password;
+        if (group) body.group = group;
+        body.caids = caids; // "" = quitar restricción
+        await apiSend("PUT", `/users/${encodeURIComponent(username)}`, body);
+      } else {
+        await apiSend("POST", "/users", { username, password, group, caids });
+      }
+      close();
+      refresh(true);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.style.display = "block";
+    }
+  });
 }
 
 /* ---------------------------------------------- resellers -- */

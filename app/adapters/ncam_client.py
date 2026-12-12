@@ -4,7 +4,10 @@ Endpoints usados (verificados contra NCam git6e955fc con `apicall=2` JSON):
 
   GET /ncamapi.json?part=status        -> estado + totals + clientes
   GET /ncamapi.json?part=readerlist    -> lectores
-  GET /ncamapi.json?part=userstats     -> usuarios (envueltos en {"user":{...}})
+  GET /ncamapi.xml?part=userstats      -> usuarios con el nombre en claro
+                                          (el JSON solo trae usermd5 = md5)
+  GET /ncamapi.json?part=userconfig    -> guardar cuenta (action=Save)
+  GET /ncamapi.json?part=userstats     -> action=delete/enable/disable
   GET /ncamapi.json?part=entitlement   -> entitlements (vacío para claves emu:
                                           la rama item->isKey escribe solo HTML)
   GET /ncamapi.xml?part=readerstats    -> SIEMPRE XML (etiquetas <ecm>/<emm>)
@@ -41,7 +44,7 @@ from ..domain.models import (
     ReaderStats,
     UserInfo,
 )
-from ..ports.ncam_backend import BackendError
+from ..ports.ncam_backend import BackendError, UserNotFoundError
 from .digest import NcamDigestAuth
 
 
@@ -256,26 +259,131 @@ class NcamClientBackend:
             )
         return out
 
+    async def _user_names(self) -> set[str]:
+        """Usernames reales desde el XML de userstats (atributo ``name``).
+
+        El JSON de userstats solo publica ``usermd5`` (= ``id_``+md5(nombre)),
+        así que para gestionar usuarios (crear/borrar/verificar) se usa XML.
+        """
+        text = await self._get_text("/ncamapi.xml", {"part": "userstats"})
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as exc:
+            raise BackendError("userstats XML inválido") from exc
+        names: set[str] = set()
+        for u in root.iter("user"):
+            name = u.get("name")
+            if name:
+                names.add(name)
+        return names
+
     async def users(self) -> list[UserInfo]:
-        ncam = await self._ncam_part("userstats")
+        text = await self._get_text("/ncamapi.xml", {"part": "userstats"})
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as exc:
+            raise BackendError("userstats XML inválido") from exc
         out: list[UserInfo] = []
-        for item in ncam.get("users") or []:
-            if not isinstance(item, dict):
-                continue
-            u = item.get("user") if isinstance(item.get("user"), dict) else item
-            stats_raw = u.get("stats") or {}
+        for u in root.iter("user"):
+            stats_el = u.find("stats")
+            stats_raw: dict[str, str] = {}
+            if stats_el is not None:
+                for child in stats_el:
+                    stats_raw[child.tag] = child.text or ""
             out.append(
                 UserInfo(
-                    usermd5=str(u.get("usermd5", "") or ""),
-                    name=_json_str(u.get("name", "")),
-                    status=str(u.get("status", "") or ""),
-                    protocol=str(u.get("protocol", "") or ""),
-                    ip=str(u.get("ip", "") or ""),
-                    port=_int(u.get("port")) or None,
+                    usermd5="",
+                    name=u.get("name", "") or "",
+                    status=u.get("status", "") or "",
+                    protocol=u.get("protocol", "") or "",
+                    ip=u.get("ip", "") or "",
+                    port=None,
                     stats={k: _num(v) for k, v in stats_raw.items()},
                 )
             )
         return out
+
+    # ------------------------------------------------ gestión de usuarios ---
+
+    _USER_ERROR_MARKERS = (
+        "Write Config failed",
+        "readonly mode",
+        "user not exist",
+        "specified user doesn't exist",
+    )
+
+    async def _webif_op(self, query: dict) -> None:
+        """Ejecuta una operación de escritura del webif y caza sus errores.
+
+        La respuesta de ``userconfig``/``userstats`` con acción no es JSON
+        estable (plantillas), así que se comprueban los mensajes de error
+        conocidos y la confirmación se hace después contra la lista XML.
+        """
+        text = await self._get_text("/ncamapi.json", query)
+        for marker in self._USER_ERROR_MARKERS:
+            if marker in text:
+                raise BackendError(f"NCam rechazó la operación ({marker})")
+
+    async def create_user(
+        self, username: str, password: str, group: str = "1", caids: str = ""
+    ) -> None:
+        if username in await self._user_names():
+            raise BackendError(f"el usuario ya existe: {username}")
+        query: dict = {
+            "part": "userconfig",
+            "action": "Save",
+            "user": username,
+            "pwd": password,
+            "group": group or "1",
+            # Las cuentas nuevas nacen deshabilitadas en NCam; se pide
+            # explícitamente habilitarlas para que la línea sirva ya.
+            "disabled": "0",
+        }
+        if caids:
+            query["caid"] = caids
+        await self._webif_op(query)
+        if username not in await self._user_names():
+            raise BackendError("NCam no confirmó la creación del usuario")
+
+    async def update_user(
+        self,
+        username: str,
+        password: str | None = None,
+        group: str | None = None,
+        caids: str | None = None,
+    ) -> None:
+        if username not in await self._user_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        query: dict = {"part": "userconfig", "action": "Save", "user": username}
+        if password:
+            query["pwd"] = password
+        if group:
+            query["group"] = group
+        if caids is not None:
+            # cadena vacía = sin restricción de CAID (todas las del grupo)
+            query["caid"] = caids
+        if len(query) == 3:
+            return  # nada que actualizar
+        await self._webif_op(query)
+        if username not in await self._user_names():
+            raise BackendError("NCam perdió el usuario tras guardar")
+
+    async def delete_user(self, username: str) -> None:
+        if username not in await self._user_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        await self._webif_op(
+            {"part": "userstats", "action": "delete", "user": username}
+        )
+        if username in await self._user_names():
+            raise BackendError("NCam no confirmó el borrado del usuario")
+
+    async def set_user_enabled(self, username: str, enabled: bool) -> None:
+        if username not in await self._user_names():
+            raise UserNotFoundError(f"usuario no existe: {username}")
+        action = "enable" if enabled else "disable"
+        await self._webif_op(
+            {"part": "userstats", "action": action, "user": username}
+        )
 
     async def entitlements(self, label: str) -> list[Entitlement]:
         ncam = await self._ncam_part("entitlement", label=label)
