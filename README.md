@@ -423,9 +423,21 @@ Los valores por defecto (`127.0.0.1:8888`, `admin`/`admin`) coinciden con
 `panel.json`, así que no hay que tocar nada más. Variables opcionales:
 `NCAM_PORT`, `NCAM_USER`, `NCAM_PASS`, `NCAM_CFG_DIR`.
 
+Por defecto el instalador compila **NCam-NG desde tu propio repo**
+(`TalaveraSama/Ncam_Fork` @ tag `v2.6.0`, el que publica los `.deb` en
+Actions). Para usar el upstream o otra referencia:
+
+```bash
+# upstream fairbird:
+NCAM_REPO=https://github.com/fairbird/NCam.git NCAM_REF=master \
+  sudo -E bash scripts/install-ncam.sh
+# otra rama/tag de tu repo:
+NCAM_REF=arena/01a10b7f-ncam-fork sudo -E bash scripts/install-ncam.sh
+```
+
 Si prefieres hacerlo paso a paso, o al probar `curl http://127.0.0.1:8888/...`
 sale *Connection refused* y `ps aux | grep ncam` está vacío, NCam no corre en
-esa máquina. Dos opciones:
+esa máquina. Tres formas:
 
 **(A) Si tu NCam corre en OTRA máquina** — solo apunta el panel ahí:
 
@@ -443,15 +455,35 @@ Y en la máquina de NCam, `ncam.conf` debe permitir la IP de tu VPS:
 httpallowed = 0.0.0.0-255.255.255.255
 ```
 
-**(B) Instalar NCam en esta VPS** (el repo no publica binarios en releases;
-se compila desde código):
+**(B) Los `.deb` oficiales de NCam-NG** (lo más rápido — sin compilar;
+compilados en Actions y verificados con `SHA256SUMS`):
+
+```bash
+curl -fsSL -o install-deb.sh \
+  https://github.com/TalaveraSama/Ncam_Fork/releases/latest/download/install-deb.sh
+sudo sh install-deb.sh
+```
+
+Ajustes importantes si usas este camino junto a `panel_ncam_forkc`:
+
+* El ejemplo de configuración de NCam-NG usa `httpport = 8181` y
+  `httpuser = root` — cambia a `8888`/`admin` en `/etc/ncam/ncam.conf`
+  (o ajusta `base_url`/`username`/`password` en `panel.json`) y
+  `sudo systemctl restart ncam`.
+* **No instales también `ncam-ng-panel` (NCPanel)** si vas a usar este
+  panel: ambos usan el servicio `ncam-panel` y el puerto `8080`.
+  (NCPanel es una alternativa con super admin/reseller/facturación; este
+  repo es el panel de estado/multi-CAID/resellers con tarjetas.)
+
+**(C) Compilar a mano** (desarrollo o para tocar el código):
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential libssl-dev git
 
 cd /opt
-git clone https://github.com/fairbird/NCam.git
+git clone --branch v2.6.0 --depth 1 https://github.com/TalaveraSama/Ncam_Fork.git NCam
+# (alternativa upstream: git clone https://github.com/fairbird/NCam.git NCam)
 cd NCam
 ./config.sh --restore      # config por defecto: WEBIF, EMU, NEWCAMD, CCCAM…
 make -j$(nproc)            # binario en Distribution/

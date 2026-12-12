@@ -13,7 +13,11 @@ NCAM_CFG_DIR="${NCAM_CFG_DIR:-/opt/ncam-config}"
 NCAM_PORT="${NCAM_PORT:-8888}"
 NCAM_USER="${NCAM_USER:-admin}"
 NCAM_PASS="${NCAM_PASS:-admin}"
-NCAM_REPO="${NCAM_REPO:-https://github.com/fairbird/NCam.git}"
+# Origen por defecto: NCam-NG (rediseño propio compilado en Actions) — el
+# upstream fairbird/NCam queda como alternativa:
+#   NCAM_REPO=https://github.com/fairbird/NCam.git NCAM_REF=master sudo -E bash scripts/install-ncam.sh
+NCAM_REPO="${NCAM_REPO:-https://github.com/TalaveraSama/Ncam_Fork.git}"
+NCAM_REF="${NCAM_REF:-v2.6.0}"   # tag o rama; vacío = rama por defecto del repo
 
 SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO="sudo"
@@ -47,21 +51,37 @@ else
 fi
 
 # ------------------------------------------------------------ código fuente
-step "[2/6] Código fuente en $NCAM_SRC_DIR"
+step "[2/6] Código fuente en $NCAM_SRC_DIR ($NCAM_REPO @ ${NCAM_REF:-rama por defecto})"
+norm_remote() { printf '%s' "$1" | sed -E 's#^(https?://|git@)##; s#\.git$##; s#/$##; s#^github\.com:##'; }
 if [ -d "$NCAM_SRC_DIR/.git" ]; then
-  echo "   ya existe — actualizando (git pull)"
-  git -C "$NCAM_SRC_DIR" pull --ff-only || echo "   (pull omitido)"
+  CURRENT_REMOTE="$(git -C "$NCAM_SRC_DIR" remote get-url origin 2>/dev/null || echo "")"
+  if [ "$(norm_remote "$CURRENT_REMOTE")" = "$(norm_remote "$NCAM_REPO")" ]; then
+    echo "   ya existe — actualizando"
+    if [ -n "$NCAM_REF" ]; then
+      $SUDO git -C "$NCAM_SRC_DIR" fetch --tags -q origin
+      $SUDO git -C "$NCAM_SRC_DIR" checkout -q "$NCAM_REF"
+      echo "   en $NCAM_REF ✓"
+    else
+      $SUDO git -C "$NCAM_SRC_DIR" pull --ff-only || echo "   (pull omitido)"
+    fi
+  else
+    OLD="$NCAM_SRC_DIR.old-$(date +%Y%m%d%H%M%S)"
+    echo "   el clon existente es de otro origen ($CURRENT_REMOTE)"
+    echo "   — apartándolo a $OLD"
+    $SUDO mv "$NCAM_SRC_DIR" "$OLD"
+    $SUDO git clone ${NCAM_REF:+--branch "$NCAM_REF" --depth 1} "$NCAM_REPO" "$NCAM_SRC_DIR"
+  fi
 else
-  $SUDO git clone "$NCAM_REPO" "$NCAM_SRC_DIR"
+  $SUDO git clone ${NCAM_REF:+--branch "$NCAM_REF" --depth 1} "$NCAM_REPO" "$NCAM_SRC_DIR"
 fi
 
 # ------------------------------------------------------------------ compilar
 step "[3/6] Compilar (config por defecto: WEBIF, EMU, NEWCAMD, CCCAM…)"
 cd "$NCAM_SRC_DIR"
 if ! ls Distribution/ncam-* >/dev/null 2>&1; then
-  ./config.sh --restore
+  $SUDO ./config.sh --restore
 fi
-make -j"$(nproc)"
+$SUDO make -j"$(nproc)"
 
 # --------------------------------------------------------- binario y config
 step "[4/6] Binario + configuración webif"
