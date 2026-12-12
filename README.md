@@ -236,3 +236,164 @@ Todo el diseño sale de leer `fairbird/NCam` (verificado contra `git6e955fc`):
   (mismo motivo); los CAIDs sí se detectan vía config/stats.
 - `serverconfig` de la API NCam está sin implementar en NCam ("not yet avail"), por
   ahora el panel es de **solo lectura** (más un visor de config que un editor).
+
+---
+
+## 8. Instalación en un VPS
+
+Guía para Ubuntu/Debian (adaptable a cualquier Linux con Python ≥ 3.10).
+El panel es solo Python — no necesita Node ni build.
+
+### 8.1 Requisitos
+
+```bash
+sudo apt update && sudo apt install -y python3 python3-venv git
+python3 --version   # >= 3.10 (ideal 3.11+)
+```
+
+NCam debe estar corriendo con el webif activo (`[webif] httpport`, `httpuser`,
+`httppwd`). Si NCam está en **otra máquina**, también necesitas su IP.
+
+### 8.2 Clonar e instalar
+
+```bash
+# clona como TU usuario de SSH (no con sudo) para no tener problemas
+# de permisos con resellers.json más adelante
+sudo mkdir -p /opt/panel_ncam_forkc
+sudo chown $USER /opt/panel_ncam_forkc
+cd /opt/panel_ncam_forkc
+git clone https://github.com/TalaveraSama/panel_ncam_forkc.git .
+
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+### 8.3 Configurar `panel.json`
+
+```bash
+nano panel.json
+```
+
+```json
+{
+  "port": 8080,
+  "servers": [
+    {
+      "id": "local",
+      "name": "Mi NCam",
+      "base_url": "http://127.0.0.1:8888",
+      "username": "admin",
+      "password": "admin",
+      "presentation": {
+        "public_host": "lineas.tudominio.com",
+        "brand": "Mis Líneas",
+        "note": "Soporte 24/7 por WhatsApp",
+        "default_protocol": "newcamd"
+      }
+    }
+  ]
+}
+```
+
+- `base_url`: URL del webif de NCam. Si NCam corre en la misma VPS:
+  `http://127.0.0.1:<httpport>`; si está en otra máquina: `http://IP:8888`.
+- `username`/`password`: las credenciales del webif de NCam (`httpuser`/`httppwd`).
+- `presentation`: lo que verán las tarjetas de conexión de tus resellers.
+
+**Importante (NCam):** el webif de NCam valida la IP de origen — si al conectar
+el panel ves `403 unauthorized access ... invalid ip or dyndns`, añade en
+`ncam.conf`:
+
+```ini
+[webif]
+httpallowed = 0.0.0.0-255.255.255.255
+```
+
+(o una lista de IPs que incluya la del panel). Reinicia NCam.
+
+### 8.4 Probar en consola
+
+```bash
+.venv/bin/python run.py
+# Panel en http://TU_VPS:8080  (API + interfaz, un solo puerto)
+curl -s http://127.0.0.1:8080/api/v1/health
+```
+
+### 8.5 Servicio systemd (arranque automático)
+
+```bash
+# USUARIO = el usuario con el que te conectas por SSH (mira: whoami)
+sudo tee /etc/systemd/system/ncam-panel.service > /dev/null << UNIT
+[Unit]
+Description=NCam Panel multi-CAID
+After=network.target
+
+[Service]
+Type=simple
+User=$USER
+WorkingDirectory=/opt/panel_ncam_forkc
+ExecStart=/opt/panel_ncam_forkc/.venv/bin/python run.py -p 8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now ncam-panel
+systemctl status ncam-panel     # debe decir "active (running)"
+journalctl -u ncam-panel -f     # logs en vivo
+```
+
+### 8.6 HTTPS con nginx + certbot (recomendado)
+
+```bash
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo tee /etc/nginx/sites-available/ncam-panel << 'NGINX'
+server {
+    listen 80;
+    server_name panel.tudominio.com;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+NGINX
+sudo ln -s /etc/nginx/sites-available/ncam-panel /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d panel.tudominio.com
+```
+
+Así el puerto 8080 queda solo en `127.0.0.1` y el público entra por
+HTTPS 443.
+
+### 8.7 Firewall
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+# NO expongas el puerto del webif de NCam (8888) ni el 8080 directamente
+# si usas nginx; el panel habla con NCam por localhost/red interna.
+```
+
+### 8.8 Actualizar
+
+```bash
+cd /opt/panel_ncam_forkc
+git pull
+.venv/bin/pip install -r requirements.txt
+sudo systemctl restart ncam-panel
+```
+
+### 8.9 Notas de seguridad
+
+- `resellers.json` contiene contraseñas de líneas → `chmod 600 resellers.json`
+  y no lo subas a git con datos reales.
+- La autenticación del panel hacia NCam es HTTP Digest (challenge-response,
+  no viaja la contraseña en claro), pero usa HTTPS igualmente delante.
+- `panel.json` lleva credenciales del webif: mismos permisos (`chmod 600`).
